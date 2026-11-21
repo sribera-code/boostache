@@ -10,6 +10,8 @@ const STOP_DELAY = 15000;            // section ou fenêtre masquée : connexion
                                      // ou jusqu'à son retour avec l'option phone_keep_connected
 const MAX_QUEUE = 8;                 // images en attente du décodeur avant d'en sauter
 const FRAME_US = 16667;              // horodatage des images (le décodeur n'en a besoin que croissant)
+const AUTO_RETRIES = 3;              // échecs de connexion à la suite réessayés tout seuls…
+const RETRY_DELAY = 1500;            // … après ce temps (ms), un peu plus à chaque fois
 
 // Touches non imprimables → KeyEvent.KEYCODE_* d'Android (le texte passe par l'événement input)
 const KEYCODES = {
@@ -58,6 +60,11 @@ export function createPhoneView(ctx, state) {
   let stopTimer = 0;
   let starting = false;
   let failedSerial = null;                 // échec : pas de nouvel essai tout seul (bouton Réessayer)
+  // Téléphone qui vient d'être branché ou déverrouillé : son état change plusieurs fois en
+  // quelques ms, et la connexion demandée pendant ce temps échoue (« pas encore autorisé »,
+  // « plus branché », adb pas encore prêt) sans changement d'état après : nouveaux essais
+  let attempts = 0;
+  let retryTimer = 0;
   let longCapture = null;                  // capture défilante en cours : { sid, screens, height }
 
   // Décodeur
@@ -153,7 +160,7 @@ export function createPhoneView(ctx, state) {
       clearTimeout(stopTimer);
       stopTimer = 0;
       const live = session && session.serial === serial && session.state !== "stopped";
-      if (!live && !starting && shown()) start();
+      if (!live && !starting && !retryTimer && shown()) start();
     } else if (session && session.state !== "stopped" && !stopTimer) {
       stopTimer = setTimeout(() => {
         stopTimer = 0;
@@ -171,8 +178,8 @@ export function createPhoneView(ctx, state) {
     starting = false;
     if (target !== serial) { sync(); return; }
     if (!res || res.error) {
-      failedSerial = target;
-      session = { sid: session?.sid ?? 0, serial: target, state: "stopped", error: res?.error || "Connexion impossible." };
+      const error = res?.error || "Connexion impossible.";
+      session = { sid: session?.sid ?? 0, serial: target, state: "stopped", error: failed(target, error) ? error : "" };
     } else {
       adopt(res);
     }
@@ -187,12 +194,30 @@ export function createPhoneView(ctx, state) {
       queue.length = 0;
       longCapture = null;                  // celle de l'ancienne session finit sans elle
     }
+    if (info.state === "running") attempts = 0;
+    if (info.state === "stopped" && info.error && !failed(info.serial, info.error)) info = { ...info, error: "" };
     session = info;
     if (info.size) size = info.size;
-    if (info.state === "stopped" && info.error) failedSerial = info.serial;
+  }
+
+  /** Connexion échouée : nouvel essai un peu plus tard (faux si c'est le cas), sinon
+   *  l'erreur reste affichée jusqu'à Réessayer ou un changement d'état du téléphone. */
+  function failed(target, error) {
+    if (attempts < AUTO_RETRIES && target === serial && current()?.state === "device") {
+      attempts++;
+      window.__journal?.("info", `Smartphone : connexion impossible, nouvel essai (${attempts}/${AUTO_RETRIES}) : ${error}`);
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => { retryTimer = 0; sync(); }, RETRY_DELAY * attempts);
+      return false;
+    }
+    failedSerial = target;
+    return true;
   }
 
   function retry() {
+    attempts = 0;
+    clearTimeout(retryTimer);
+    retryTimer = 0;
     failedSerial = null;
     decodeFailed = "";
     decodeErrors = [];
@@ -212,6 +237,9 @@ export function createPhoneView(ctx, state) {
     if (session && session.state !== "stopped") api.phone_stop(session.sid);
     serial = id;
     failedSerial = null;
+    attempts = 0;
+    clearTimeout(retryTimer);
+    retryTimer = 0;
     resetDecoder();
     sync();
   }
@@ -627,7 +655,10 @@ export function createPhoneView(ctx, state) {
     const before = new Map(devices.map((d) => [d.serial, d.state]));
     devices = list || [];
     // Rebranché, ou enfin autorisé : nouvel essai après un échec
-    if (failedSerial && before.get(failedSerial) !== devices.find((d) => d.serial === failedSerial)?.state) failedSerial = null;
+    if (failedSerial && before.get(failedSerial) !== devices.find((d) => d.serial === failedSerial)?.state) {
+      failedSerial = null;
+      attempts = 0;
+    }
     if (!current()) {
       const next = devices.find((d) => d.state === "device") || devices[0];
       serial = next?.serial || null;

@@ -134,6 +134,57 @@ class Devices(unittest.TestCase):
         self.assertEqual(lists[1][0]["state"], "device")
         self.assertEqual(lists[2], [])                    # téléphone débranché
 
+    def test_tracker_catches_up_when_server_stays_silent(self):
+        """Connexion de suivi muette alors que le téléphone a été branché : la vérification
+        (host:devices-l) rattrape la liste et rouvre la connexion de suivi."""
+        server = socket.create_server(("127.0.0.1", 0))
+        port = server.getsockname()[1]
+        commands = []
+        lists = []
+        reopened = threading.Event()
+        stop = threading.Event()
+        plugged = b"R5CT1234ABC            device model:SM_S918B transport_id:3\n"
+
+        def answer(conn):
+            size = int(phone._recv_exact(conn, 4), 16)
+            cmd = phone._recv_exact(conn, size)
+            commands.append(cmd)
+            conn.sendall(b"OKAY")
+            if cmd == b"host:devices-l":
+                conn.sendall(b"%04x" % len(plugged) + plugged)
+                conn.close()
+                return
+            tracks = commands.count(b"host:track-devices-l")
+            # Premier suivi : liste vide, puis plus rien ; le suivant : la liste à jour
+            payload = b"" if tracks == 1 else plugged
+            conn.sendall(b"%04x" % len(payload) + payload)
+            if tracks > 1:
+                reopened.set()
+            stop.wait(5)
+            conn.close()
+
+        def adb_server():
+            while not stop.is_set():
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+        threading.Thread(target=adb_server, daemon=True).start()
+        with mock.patch.object(phone, "ADB_HOST", ("127.0.0.1", port)), \
+                mock.patch.object(phone, "CHECK_EVERY", 0.05):
+            tracker = phone.DeviceTracker("adb-introuvable", lists.append)
+            tracker.start()
+            self.assertTrue(reopened.wait(5))
+            tracker.stop()
+        stop.set()
+        server.close()
+        self.assertEqual(lists[0], [])
+        self.assertEqual(lists[1][0]["state"], "device")  # rattrapée par la vérification
+        self.assertNotIn([], lists[1:])                   # connexion rouverte sans « débranché »
+        self.assertGreaterEqual(commands.count(b"host:devices-l"), 2)   # différente deux fois de suite
+
 
 class VideoStream(unittest.TestCase):
     def test_session_config_and_frames(self):

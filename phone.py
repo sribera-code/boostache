@@ -3,9 +3,11 @@ phone.py – Section Smartphone : l'écran d'un téléphone Android branché en
 débogage USB, affiché dans Boostache et piloté à la souris et au clavier.
 
 - Présence : une connexion au serveur adb (host:track-devices-l) reçoit la
-  liste des appareils à chaque branchement ou débranchement, sans
-  interrogation répétée. La section n'existe que tant qu'un téléphone est
-  branché ; les émulateurs sont ignorés (ils ont leur propre fenêtre).
+  liste des appareils à chaque branchement ou débranchement. Elle peut rester
+  muette sans être coupée : la liste est vérifiée toutes les 5 s (host:devices-l,
+  une requête au serveur, sans lancer adb) et rattrapée si elle diffère deux fois
+  de suite. La section n'existe que tant qu'un téléphone est branché ; les
+  émulateurs sont ignorés (ils ont leur propre fenêtre).
 - Écran et commandes : scrcpy-server (vendor/scrcpy, Genymobile, Apache 2.0)
   poussé sur le téléphone et lancé par adb. La vidéo H.264 arrive par un
   tunnel adb (adb forward) et part telle quelle vers la page (message
@@ -55,6 +57,7 @@ SCRCPY_VERSION = "5.0.1"
 SERVER_FILE = Path(__file__).resolve().parent / "vendor" / "scrcpy" / f"scrcpy-server-v{SCRCPY_VERSION}"
 DEVICE_PATH = "/data/local/tmp/boostache-scrcpy-server.jar"
 ADB_HOST = ("127.0.0.1", 5037)
+CHECK_EVERY = 5.0                # s entre deux vérifications de la liste des appareils
 MAX_SIZE = 1920                  # plus grand côté de la vidéo (px)
 BIT_RATE = 8_000_000
 MAX_FPS = 60
@@ -270,9 +273,18 @@ def _recv_exact(sock, n: int) -> bytes:
     return bytes(buf)
 
 
+def _device_states(devices: list[dict]) -> list[tuple[str, str]]:
+    return sorted((d["serial"], d["state"]) for d in devices)
+
+
 class DeviceTracker:
     """Connexion au serveur adb : on_change(appareils) à chaque changement (liste vide
-    quand le serveur ne répond plus). Le serveur est lancé s'il ne tourne pas."""
+    quand le serveur ne répond plus). Le serveur est lancé s'il ne tourne pas.
+
+    Le serveur adb peut cesser d'envoyer les changements sans fermer la connexion
+    (vu sous Windows : téléphone rebranché ou déverrouillé, section jamais affichée
+    jusqu'au redémarrage de Boostache) : la liste est redemandée toutes les CHECK_EVERY s ;
+    différente deux fois de suite, elle est envoyée et la connexion rouverte."""
 
     def __init__(self, adb: str, on_change):
         self.adb = adb
@@ -280,10 +292,17 @@ class DeviceTracker:
         self._stop = threading.Event()
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
+        self._last: list[tuple[str, str]] | None = None     # dernière liste envoyée (numéro, état)
+        self._reopen = False                    # connexion fermée par la vérification
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True, name="adb-devices")
         self._thread.start()
+        threading.Thread(target=self._check, daemon=True, name="adb-devices-check").start()
+
+    def _changed(self, devices: list[dict]):
+        self._last = _device_states(devices)
+        self.on_change(devices)
 
     def stop(self):
         self._stop.set()
@@ -305,7 +324,7 @@ class DeviceTracker:
                 delay = 1.0
                 self._read(sock)
             except (OSError, EOFError, ValueError) as e:
-                if not self._stop.is_set():
+                if not self._stop.is_set() and not self._reopen:
                     logger.debug(f"Smartphone : serveur adb injoignable ({e})")
             finally:
                 if self._sock:
@@ -313,7 +332,11 @@ class DeviceTracker:
                     self._sock = None
             if self._stop.is_set():
                 return
-            self.on_change([])
+            if self._reopen:
+                # Fermée par la vérification, serveur en marche : rouverte tout de suite
+                self._reopen = False
+                continue
+            self._changed([])
             # Serveur arrêté (adb kill-server…) : relancé, de moins en moins souvent
             self._stop.wait(delay)
             delay = min(delay * 2, 30.0)
@@ -343,7 +366,46 @@ class DeviceTracker:
         while not self._stop.is_set():
             size = int(_recv_exact(sock, 4), 16)
             payload = _recv_exact(sock, size).decode("utf-8", "replace") if size else ""
-            self.on_change(parse_devices(payload))
+            self._changed(parse_devices(payload))
+
+    def _query(self) -> list[dict] | None:
+        """Liste actuelle du serveur adb (host:devices-l), None s'il ne répond pas."""
+        try:
+            with socket.create_connection(ADB_HOST, timeout=3) as sock:
+                cmd = b"host:devices-l"
+                sock.sendall(b"%04x" % len(cmd) + cmd)
+                if _recv_exact(sock, 4) != b"OKAY":
+                    return None
+                size = int(_recv_exact(sock, 4), 16)
+                return parse_devices(_recv_exact(sock, size).decode("utf-8", "replace") if size else "")
+        except (OSError, EOFError, ValueError):
+            return None
+
+    def _check(self):
+        suspect = None            # liste différente vue à la vérification précédente
+        while not self._stop.wait(CHECK_EVERY):
+            sock = self._sock
+            listed = self._query() if sock else None
+            if listed is None or self._last is None or _device_states(listed) == self._last:
+                suspect = None
+                continue
+            # Différente une fois : peut-être un changement pas encore arrivé par la connexion
+            if suspect != _device_states(listed):
+                suspect = _device_states(listed)
+                continue
+            suspect = None
+            if self._stop.is_set() or sock is not self._sock:
+                continue
+            logger.info("Smartphone : le serveur adb n'a pas signalé un changement d'appareil, "
+                        "liste rattrapée et connexion rouverte.")
+            self._changed(listed)
+            self._reopen = True
+            # (sous Windows, shutdown seul ne réveille pas la lecture en attente)
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
 
 
 # ─────────────────────────────────────────────
@@ -919,11 +981,15 @@ class PhoneService:
 
     def _on_devices(self, devices: list[dict]):
         with self._lock:
+            before = _device_states(self._devices)
             self._devices = devices
             self._listed.set()
             unknown = [d["serial"] for d in devices if self.adb and d["state"] == "device"
                        and d["serial"] not in self._info and d["serial"] not in self._describing]
             self._describing.update(unknown)
+        if _device_states(devices) != before:
+            listed = ", ".join(f"{serial} ({state})" for serial, state in _device_states(devices))
+            logger.debug(f"Smartphone : appareils du serveur adb : {listed or 'aucun'}")
         for serial in unknown:
             threading.Thread(target=self._describe, args=(serial,), daemon=True, name="phone-describe").start()
         mirror = self._mirror
@@ -961,8 +1027,10 @@ class PhoneService:
             return {"error": "adb introuvable."}
         device = next((d for d in self.devices() if d["serial"] == serial), None)
         if device is None:
+            logger.debug(f"Smartphone : connexion à {serial} demandée, il n'est plus branché.")
             return {"error": "Ce téléphone n'est plus branché."}
         if device["state"] != "device":
+            logger.debug(f"Smartphone : connexion à {serial} demandée, état {device['state']}.")
             return {"error": "Le téléphone n'a pas encore autorisé le débogage USB."}
         with self._lock:
             old = self._mirror
