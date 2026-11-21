@@ -6,7 +6,8 @@
 import { h } from "../dom.js";
 import { ico, iconButton, toast, openMenuBelow } from "../ui.js";
 
-const STOP_DELAY = 15000;            // section ou fenêtre masquée : connexion gardée ce temps (ms)
+const STOP_DELAY = 15000;            // section ou fenêtre masquée : connexion gardée ce temps (ms),
+                                     // ou jusqu'à son retour avec l'option phone_keep_connected
 const MAX_QUEUE = 8;                 // images en attente du décodeur avant d'en sauter
 const FRAME_US = 16667;              // horodatage des images (le décodeur n'en a besoin que croissant)
 
@@ -78,8 +79,12 @@ export function createPhoneView(ctx, state) {
       off: ["monitor", "Écran du téléphone allumé — cliquer pour l'éteindre (l'image reste affichée ici)"],
     },
     phone_keep_awake: {
-      on: ["coffee", "Téléphone gardé éveillé : ni veille ni verrouillage tant que la section est affichée — cliquer pour revenir à la normale"],
+      on: ["coffee", "Téléphone gardé éveillé : ni veille ni verrouillage tant qu'il est connecté — cliquer pour revenir à la normale"],
       off: ["moon", "Le téléphone se met en veille et se verrouille normalement — cliquer pour le garder éveillé"],
+    },
+    phone_keep_connected: {
+      on: ["link", "Connexion gardée en changeant de section ou en masquant la fenêtre (point vert sur la section) — cliquer pour la couper peu après"],
+      off: ["unlink", "Connexion coupée peu après avoir quitté la section ou masqué la fenêtre — cliquer pour la garder"],
     },
   };
   const LONG_TIP = "Capture défilante : la page affichée défile jusqu'en bas, assemblée en une seule image "
@@ -133,16 +138,22 @@ export function createPhoneView(ctx, state) {
   // ─────────────────────────────────────────
   const current = () => devices.find((d) => d.serial === serial) || null;
   const running = () => !!session && session.serial === serial && session.state === "running";
-  const wanted = () => ctx.isActive("phone") && windowVisible && current()?.state === "device"
-    && failedSerial !== serial;
+  const shown = () => ctx.isActive("phone") && windowVisible;
+  const keepConnected = () => !!store.settings.phone_keep_connected;
+  // Section affichée, ou connexion gardée (option) ; elle n'est ouverte que la section affichée
+  const wanted = () => (shown() || keepConnected()) && current()?.state === "device" && failedSerial !== serial;
+  // Connexion gardée ouverte alors que la section n'est pas affichée : point sur la section
+  const held = () => keepConnected() && !ctx.isActive("phone")
+    && !!session && session.serial === serial && session.state !== "stopped";
 
-  /** Démarre la connexion quand la section est affichée, l'arrête un peu après qu'elle ne l'est plus. */
+  /** Démarre la connexion quand la section est affichée, l'arrête un peu après qu'elle ne l'est
+   *  plus (option phone_keep_connected : elle reste ouverte). */
   function sync() {
     if (wanted()) {
       clearTimeout(stopTimer);
       stopTimer = 0;
       const live = session && session.serial === serial && session.state !== "stopped";
-      if (!live && !starting) start();
+      if (!live && !starting && shown()) start();
     } else if (session && session.state !== "stopped" && !stopTimer) {
       stopTimer = setTimeout(() => {
         stopTimer = 0;
@@ -403,8 +414,12 @@ export function createPhoneView(ctx, state) {
     await ctx.saveSetting(key, on);
     render();
     if (key === "phone_keep_awake") {
-      toast(on ? "Le téléphone reste éveillé, sans se verrouiller, tant que la section est affichée."
+      toast(on ? "Le téléphone reste éveillé, sans se verrouiller, tant qu'il est connecté."
         : "Le téléphone se met de nouveau en veille et se verrouille comme d'habitude.", "info", 4500);
+    } else if (key === "phone_keep_connected") {
+      toast(on ? "La connexion au téléphone reste ouverte en changeant de section ou en masquant la fenêtre."
+        : "La connexion au téléphone sera coupée peu après avoir quitté la section.", "info", 4500);
+      sync();
     }
   }
 
@@ -545,6 +560,8 @@ export function createPhoneView(ctx, state) {
 
   function render() {
     const d = current();
+    ctx.setBadge("phone", held() ? "dot" : null, "live",
+      `Connexion ${d ? `à ${d.name}` : "au téléphone"} gardée : elle reste ouverte hors de la section`);
     // (replaceChildren écrirait « null » : tableau étalé)
     deviceBtn.replaceChildren(...[ico("smartphone", 14), h("span", { text: d?.name || "Aucun téléphone" }),
       ...(devices.length > 1 ? [ico("chevron-down", 13)] : [])]);
@@ -648,15 +665,21 @@ export function createPhoneView(ctx, state) {
     else toast("Copie impossible : le presse-papiers de Windows est occupé.", "error");
   });
   on("window:hidden", () => { windowVisible = false; sync(); });
-  on("window:shown", () => { windowVisible = true; sync(); });
+  on("window:shown", () => { windowVisible = true; sync(); refresh(); });
+
+  /** Retour sur une connexion gardée : nouvelle image clé (la fenêtre masquée a pu en sauter). */
+  function refresh() {
+    if (shown() && running() && !longCapture) send(["r"]);
+  }
 
   // Session déjà ouverte au démarrage de la page (interface rechargée)
   if (session?.state === "running") setTimeout(() => send(["r"]), 0);
   render();
+  setTimeout(render);          // point sur la section : son entrée n'existe qu'après la vue
 
   return {
     el,
-    onShow() { sync(); fit(); },
+    onShow() { sync(); fit(); refresh(); },
     onHide() { sync(); },
     onWindowShown() { windowVisible = true; sync(); },
     focus() { if (running()) focusInput(); else el.focus({ preventScroll: true }); },

@@ -14,7 +14,9 @@ débogage USB, affiché dans Boostache et piloté à la souris et au clavier.
 - Options de la section (réglages phone_screen_off, phone_keep_awake) : écran
   du téléphone éteint pendant l'affichage (l'image continue d'arriver), téléphone
   gardé éveillé (keep_active du serveur : activité signalée toutes les 4 s, il ne
-  se met pas en veille et ne se verrouille donc pas tant que la section est affichée).
+  se met pas en veille et ne se verrouille donc pas tant qu'il est connecté). La
+  connexion est ouverte et coupée par la page (web/js/views/phone.js) : coupée peu après
+  avoir quitté la section, sauf option phone_keep_connected (gardée jusqu'au retour).
 - Capture d'écran : celle du téléphone en pleine résolution (adb screencap), ouverte
   dans Captures ; noire (écran éteint par l'option, application protégée) ou
   impossible : l'image affichée dans la page.

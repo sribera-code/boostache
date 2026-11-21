@@ -649,7 +649,7 @@ class BoostacheApp:
                 "ollama_autostart", "digest_height", "rag_model", "rag_tree_width",
                 "mail_list", "mail_list_width", "gmail_auto_summary", "files_model", "files_auto_summary",
                 "calc_model", "recorder_model", "compare_model", "compare_auto_explain",
-                "weather_span", "phone_screen_off", "phone_keep_awake")},
+                "weather_span", "phone_screen_off", "phone_keep_awake", "phone_keep_connected")},
             "data_dir":  str(DATA_DIR),
             "chat":      self.chat.snapshot() if self.chat else
                          {"available": False, "reason": NO_OLLAMA_LIB},
@@ -813,6 +813,9 @@ class BoostacheApp:
             # Section Smartphone : écran du téléphone éteint, téléphone gardé éveillé
             settings.set(key, bool(value))
             self.phone.option_changed(key)
+        elif key == "phone_keep_connected":
+            # Section Smartphone : connexion gardée hors de la section (appliqué par la page)
+            settings.set(key, bool(value))
         elif key == "rag_tree_width":
             # Largeur de l'arborescence de la section Documents (px)
             try:
