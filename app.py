@@ -25,7 +25,10 @@ from calc import CalcService
 from captures import CapturesService, Snipper
 from chat import CTX_SIZES, KEEP_ALIVE, ChatService, OLLAMA_OK
 from clipboard_listener import ClipboardListener, get_clipboard_text, set_clipboard_text
+from cleaner import CleanerService, ExplainService, RegistryService, StartupService
 from compare import CompareService
+from diskuse import DiskService
+from perf import PerfService
 from engine import ICON_PATH, logger, tts, hotkey_manager
 from files import FilesService
 from gmail import GmailPane
@@ -33,6 +36,7 @@ from minutes import MinutesService
 from notes import NotesService
 from ollama_admin import OllamaAdmin, USES as MODEL_USES
 from phone import PhoneService
+from programs import ProgramsService
 from rag import RagService
 from weather import WeatherService
 from recorder import WINDOW_MINUTES, FORMATS as AUDIO_FORMATS, SOURCES as AUDIO_SOURCES, RecorderService
@@ -180,6 +184,14 @@ class BoostacheApp:
         self.phone = PhoneService(self.bridge, self.post_message,
                                   set_clipboard=set_clipboard_text, get_clipboard=get_clipboard_text,
                                   add_capture=lambda image, name: self.captures.add_image(image, label=name))
+        # Section Nettoyage : fichiers inutiles, registre, démarrage, programmes, espace disque, doublons
+        self.cleaner = CleanerService(self.bridge)
+        self.registry = RegistryService(DATA_DIR)
+        self.startup = StartupService()
+        self.programs = ProgramsService(self.bridge)
+        self.disk = DiskService(self.bridge)
+        self.explain = ExplainService(self.bridge, self.chat)
+        self.perf = PerfService()
         # Recherche dans toutes les sections (Ctrl+K)
         self.search = SearchService(self)
         # Rappels (message arrivé, section Tâches) : voix et notification Windows
@@ -649,7 +661,8 @@ class BoostacheApp:
                 "ollama_autostart", "digest_height", "rag_model", "rag_tree_width",
                 "mail_list", "mail_list_width", "gmail_auto_summary", "files_model", "files_auto_summary",
                 "calc_model", "recorder_model", "compare_model", "compare_auto_explain",
-                "weather_span", "phone_screen_off", "phone_keep_awake", "phone_keep_connected")},
+                "weather_span", "phone_screen_off", "phone_keep_awake", "phone_keep_connected",
+                "cleaner_model", "cleaner_tab", "perf_card")},
             "data_dir":  str(DATA_DIR),
             "chat":      self.chat.snapshot() if self.chat else
                          {"available": False, "reason": NO_OLLAMA_LIB},
@@ -663,6 +676,7 @@ class BoostacheApp:
             "calc":      self.calc.state(),
             "compare":   self.compare.snapshot(),
             "weather":   self.weather.snapshot(),
+            "cleaner":   self.cleaner.snapshot(),
             "phone":     self.phone.snapshot(),
             "ollama":    self.ollama.boot_state() if self.ollama else
                          {"available": False, "reason": NO_OLLAMA_LIB},
@@ -802,8 +816,18 @@ class BoostacheApp:
         elif key == "rag_model":
             settings.set(key, str(value or ""))
             self.rag.refresh()
-        elif key in ("files_model", "calc_model", "recorder_model", "compare_model"):
+        elif key in ("files_model", "calc_model", "recorder_model", "compare_model", "cleaner_model"):
             settings.set(key, str(value or ""))
+        elif key == "cleaner_tab":
+            # Section Nettoyage : onglet affiché
+            if value not in ("junk", "registry", "startup", "programs", "disk", "dupes"):
+                return settings.get(key)
+            settings.set(key, value)
+        elif key == "perf_card":
+            # Section Performances : détail affiché ("" : replié)
+            if value not in ("", "cpu", "mem", "disk", "net"):
+                return settings.get(key)
+            settings.set(key, value)
         elif key == "weather_span":
             # Section Météo : jours visibles à l'écran (zoom)
             if value not in (1, 3, 7):

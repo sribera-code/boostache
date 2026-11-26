@@ -21,6 +21,8 @@ import { createWeatherView } from "./views/weather.js";
 import { createPhoneView } from "./views/phone.js";
 import { createWhatsAppView, createGmailView } from "./views/webpane.js";
 import { createLogsView } from "./views/logs.js";
+import { createCleanerView } from "./views/cleaner.js";
+import { createPerfView } from "./views/perf.js";
 import { createTasksView } from "./views/tasks.js";
 import { createHotkeysView } from "./views/hotkeys.js";
 import { createOllamaView } from "./views/ollama.js";
@@ -44,6 +46,8 @@ const NAV = [
   // Seulement quand un téléphone est branché (débogage USB) : voir setPhones
   { id: "phone",     label: "Smartphone",     icon: "smartphone",      create: createPhoneView },
   "-",
+  { id: "cleaner",   label: "Nettoyage",      icon: "brush-cleaning",  create: createCleanerView },
+  { id: "perf",      label: "Performances",   icon: "gauge",           create: createPerfView },
   { id: "logs",      label: "Journal",        icon: "scroll-text",     create: createLogsView },
   { id: "tasks",     label: "Tâches",         icon: "calendar-clock",  create: createTasksView },
   { id: "hotkeys",   label: "Raccourcis",     icon: "keyboard",        create: createHotkeysView },
@@ -362,6 +366,20 @@ const ACTIONS = [
     run: () => reveal("tasks", { action: "reminder" }) },
   { label: "Comparer deux fichiers", icon: "git-compare", keywords: "diff differences fusionner fusion merge versions texte",
     section: "compare", run: () => reveal("compare", { action: "open" }) },
+  { label: "Nettoyer le PC", icon: "brush-cleaning", keywords: "ccleaner fichiers temporaires cache corbeille place disque libérer",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "junk", action: "analyze" }) },
+  { label: "Nettoyer le registre", icon: "list-tree", keywords: "ccleaner registre erreurs entrees",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "registry" }) },
+  { label: "Programmes au démarrage", icon: "rocket", keywords: "demarrage lancement windows services taches planifiees",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "startup" }) },
+  { label: "Désinstaller ou mettre à jour un programme", icon: "package", keywords: "desinstaller supprimer application winget mise a jour",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "programs" }) },
+  { label: "Analyser l'espace disque", icon: "chart-pie", keywords: "place disque dossiers gros fichiers",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "disk" }) },
+  { label: "Trouver les fichiers en double", icon: "files", keywords: "doublons copies identiques",
+    section: "cleaner", run: () => reveal("cleaner", { tab: "dupes" }) },
+  { label: "Performances du PC", icon: "gauge", keywords: "gestionnaire des taches processeur cpu memoire ram reseau disque applications processus fin de tache moniteur",
+    section: "perf", run: () => reveal("perf") },
 ];
 
 /** Affiche une section, puis ce que sa vue sait montrer (résultat de recherche, action). */

@@ -72,7 +72,7 @@ MANIFEST_TYPES = "application/vnd.ollama.manifest.list.v2+json, " + MANIFEST_SIN
 # Fonctions de Boostache qui utilisent un modèle → réglage où il est choisi
 USES = {"chat": "last_model", "help": "help_model", "assist": "assist_model", "assistant": "assistant_model",
         "rag": "rag_model", "files": "files_model", "calc": "calc_model", "recorder": "recorder_model",
-        "compare": "compare_model"}
+        "compare": "compare_model", "cleaner": "cleaner_model"}
 
 # Étapes d'un « pull » (statut envoyé par Ollama → texte affiché)
 _PHASES = (
@@ -635,6 +635,8 @@ class OllamaAdmin:
                 out["calc"] = pick(settings.get("calc_model", ""), out["files"])
                 # Comparer : comme CompareService.model()
                 out["compare"] = pick(settings.get("compare_model", ""), out["files"])
+                # Nettoyage (« Qu'est-ce que c'est ? ») : comme ExplainService.model()
+                out["cleaner"] = pick(settings.get("cleaner_model", ""), out["files"])
                 # Enregistreur (comptes rendus) : comme MinutesService.model()
                 out["recorder"] = pick(settings.get("recorder_model", ""), out["rag"], out.get("assistant", ""), last)
         except Exception:
@@ -894,6 +896,7 @@ class OllamaAdmin:
                             ("files", ("rag", "assistant", "assist", "chat")),
                             ("calc", ("files", "rag", "assistant", "assist", "chat")),
                             ("compare", ("files", "rag", "assistant", "assist", "chat")),
+                            ("cleaner", ("files", "rag", "assistant", "assist", "chat")),
                             ("recorder", ("rag", "assistant", "assist", "chat")), ("help", ())):
             key = USES[use]
             if chosen[use] != name:

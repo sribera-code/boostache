@@ -31,6 +31,7 @@ const USES = [
   ["calc", "Calculatrice", "calc_model", "Assistant qui calcule et modifie vos calculs ; il lui faut un modèle à outils"],
   ["recorder", "Enregistreur", "recorder_model", "Compte rendu d'un enregistrement transcrit : décisions, actions, points abordés"],
   ["compare", "Comparer", "compare_model", "Explication des différences entre deux textes, questions et fusion"],
+  ["cleaner", "Nettoyage", "cleaner_model", "« Qu'est-ce que c'est ? » sur un programme, une entrée de démarrage, un service ou une application ouverte"],
 ];
 const EMBED_USE = "Documents (embeddings)";     // modèle d'embeddings de la section Documents (uses.rag_embed)
 

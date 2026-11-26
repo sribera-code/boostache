@@ -165,6 +165,14 @@ _DEFAULTS = {
     "compare_speak":        False,         # Lecture auto des réponses de la section Comparer
     "weather_place":        None,          # section Météo : lieu fixe {name, detail, lat, lon} ; None : position actuelle
     "weather_span":         3,             # … jours visibles à l'écran : 1 | 3 | 7
+    "cleaner_model":        "",            # section Nettoyage : modèle de « Qu'est-ce que c'est ? » ("" : celui des fichiers…)
+    "cleaner_tab":          "junk",        # … onglet affiché
+    "cleaner_checked":      {},            # … règles cochées ou décochées (sinon leur choix par défaut)
+    "cleaner_keep_cookies": [],            # … sites dont les cookies sont gardés
+    "cleaner_download_days": 0,            # … Téléchargements : âge minimal (jours, 0 : tous)
+    "cleaner_registry_rules": None,        # … règles du registre analysées (None : toutes)
+    "cleaner_last":         None,          # … dernier nettoyage {when, freed}
+    "perf_card":            "cpu",         # section Performances : détail affiché (cpu|mem|disk|net, "" : replié)
 }
 
 

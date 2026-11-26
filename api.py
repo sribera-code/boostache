@@ -932,6 +932,157 @@ class Api:
         return self._app.weather.forecast(lat, lon, str(name or ""), bool(here))
 
     # ─────────────────────────────────────────
+    #  Nettoyage (cleaner.py, regclean.py, startup.py, programs.py, diskuse.py)
+    # ─────────────────────────────────────────
+    def cleaner_state(self):
+        return self._app.cleaner.state()
+
+    def cleaner_analyze(self, ids=None, elevated=False):
+        return self._app.cleaner.analyze(None if ids is None else [str(i) for i in ids], bool(elevated))
+
+    def cleaner_clean(self, ids, exclude=None):
+        return self._app.cleaner.clean(ids, exclude if isinstance(exclude, dict) else {})
+
+    def cleaner_stop(self):
+        self._app.cleaner.stop()
+
+    def cleaner_check(self, ids, on):
+        self._app.cleaner.set_checked([str(i) for i in ids or []], bool(on))
+
+    def cleaner_keep_cookies(self, domains):
+        return self._app.cleaner.set_keep_cookies(domains if isinstance(domains, list) else [])
+
+    def cleaner_download_days(self, days):
+        return self._app.cleaner.set_download_days(days)
+
+    def cleaner_running(self):
+        return self._app.cleaner.running()
+
+    def cleaner_close_apps(self, exes, force=False):
+        return self._app.cleaner.close_apps(exes, force)
+
+    def cleaner_explain(self, key, facts):
+        return self._app.explain.explain(str(key or ""), facts if isinstance(facts, dict) else {})
+
+    def cleaner_explain_stop(self, key):
+        self._app.explain.stop(str(key or ""))
+
+    def cleaner_model(self):
+        return self._app.explain.model()
+
+    def registry_state(self):
+        return self._app.registry.state()
+
+    def registry_rules(self, ids):
+        return self._app.registry.set_rules(ids if isinstance(ids, list) else [])
+
+    def registry_scan(self):
+        return self._app.registry.scan()
+
+    def registry_fix(self, ids):
+        return self._app.registry.fix([str(i) for i in ids or []])
+
+    def registry_backups(self):
+        return self._app.registry.backups()
+
+    def registry_restore(self, path):
+        return self._app.registry.restore(path)
+
+    def registry_delete_backup(self, path):
+        return self._app.registry.delete_backup(path)
+
+    def registry_open_folder(self):
+        os.startfile(self._app.registry.folder())
+
+    def startup_list(self, microsoft=False):
+        return self._app.startup.list(bool(microsoft))
+
+    def startup_icons(self, paths):
+        return self._app.startup.icons(paths)
+
+    def startup_act(self, kind, ident, op, value=None):
+        res = self._app.startup.act({"kind": kind, "id": ident, "op": op, "value": value})
+        if res.get("ok"):
+            logger.log(f"Démarrage : {kind} « {ident} » : {op} {'' if value is None else value}".rstrip())
+        return res
+
+    def programs_list(self):
+        return self._app.programs.list()
+
+    def programs_icons(self, paths):
+        return self._app.programs.icons(paths)
+
+    def programs_check_updates(self):
+        return self._app.programs.check_updates()
+
+    def programs_uninstall(self, ident):
+        return self._app.programs.uninstall(str(ident or ""))
+
+    def programs_upgrade(self, ids):
+        return self._app.programs.upgrade([str(i) for i in ids or []])
+
+    def programs_stop_upgrade(self, ident=None):
+        self._app.programs.stop_upgrade(ident)
+
+    def disk_drives(self):
+        return self._app.disk.drives()
+
+    def disk_pick(self):
+        paths = self._app.window.create_file_dialog(webview.FileDialog.FOLDER)
+        return paths[0] if paths else None
+
+    def disk_scan(self, root):
+        return self._app.disk.start(root)
+
+    def disk_stop(self):
+        self._app.disk.stop()
+
+    def disk_state(self):
+        return self._app.disk.state()
+
+    def disk_children(self, path=None):
+        return self._app.disk.children(path)
+
+    def disk_largest(self):
+        return self._app.disk.largest()
+
+    def disk_recycle(self, paths):
+        return self._app.disk.recycle(paths if isinstance(paths, list) else [])
+
+    def dupes_start(self, folders, min_size):
+        return self._app.disk.dupes_start(folders if isinstance(folders, list) else [], int(min_size or 1))
+
+    def dupes_stop(self):
+        self._app.disk.dupes_stop()
+
+    def dupes_state(self):
+        return self._app.disk.dupes_state()
+
+    def perf_info(self):
+        return self._app.perf.info()
+
+    def perf_poll(self, since=0, procs_since=0):
+        return self._app.perf.poll(int(since or 0), int(procs_since or 0))
+
+    def perf_pause(self, on):
+        return self._app.perf.set_paused(bool(on))
+
+    def perf_connections(self):
+        return self._app.perf.connections()
+
+    def perf_details(self, pids):
+        return self._app.perf.details([int(p) for p in pids or [] if str(p).isdigit()])
+
+    def perf_icons(self, paths):
+        return self._app.perf.icons(paths if isinstance(paths, list) else [])
+
+    def perf_end(self, pids, force=True):
+        return self._app.perf.end([int(p) for p in pids or [] if str(p).isdigit()], bool(force))
+
+    def perf_restart_explorer(self):
+        return self._app.perf.restart_explorer()
+
+    # ─────────────────────────────────────────
     #  Smartphone (téléphone branché en débogage USB)
     # ─────────────────────────────────────────
     def phone_start(self, serial):
