@@ -1,6 +1,6 @@
 # Boostache
 
-Application de bureau Windows légère qui vit dans le **system tray**. Elle regroupe un chat LLM local (via Ollama), des terminaux intégrés, un éditeur de notes, un historique du presse-papiers, des captures d'écran annotables, un enregistreur du son du PC avec transcription en texte et compte rendu, une fiche complète de n'importe quel fichier ou dossier (avec les applications qui empêchent de le supprimer, un résumé et des questions à Ollama), la comparaison et la fusion de deux textes aidées par l'IA, une calculatrice Python, l'écran d'un smartphone Android branché (piloté à la souris et au clavier, copier-coller compris), WhatsApp Web et Gmail avec un assistant de réponse, un assistant qui répond aux questions sur vos e-mails et messages et annonce à voix haute les nouveaux, un planificateur de tâches, un nettoyage du PC à la manière de CCleaner (fichiers inutiles, navigateurs, registre, démarrage, désinstallation et mises à jour des programmes, espace disque, doublons), un moniteur de performances (processeur, mémoire, disques, réseau, applications), un gestionnaire de raccourcis clavier globaux et une section pour gérer Ollama (modèles, téléchargements, options), une recherche dans toutes les sections (Ctrl+K) et des rappels dits à voix haute — le tout dans une fenêtre sombre et moderne, toujours au premier plan.
+Application de bureau Windows légère qui vit dans le **system tray**. Elle regroupe un chat LLM local (via Ollama), des terminaux intégrés, un éditeur de notes, un historique du presse-papiers, des captures d'écran annotables, un enregistreur du son du PC avec transcription en texte et compte rendu, une fiche complète de n'importe quel fichier ou dossier (avec les applications qui empêchent de le supprimer, un résumé et des questions à Ollama), la comparaison et la fusion de deux textes aidées par l'IA, une calculatrice Python, l'écran d'un smartphone Android branché (piloté à la souris et au clavier, copier-coller compris), WhatsApp Web et Gmail avec un assistant de réponse, un assistant qui répond aux questions sur vos e-mails et messages et annonce à voix haute les nouveaux, un planificateur de tâches, un nettoyage du PC à la manière de CCleaner (fichiers inutiles, navigateurs, registre, démarrage, désinstallation et mises à jour des programmes, espace disque, doublons), un moniteur de performances (processeur, mémoire, disques, réseau, cartes graphiques, applications) avec un test de débit Internet et un analyseur Wi-Fi, un gestionnaire de raccourcis clavier globaux et une section pour gérer Ollama (modèles, téléchargements, options), une recherche dans toutes les sections (Ctrl+K) et des rappels dits à voix haute — le tout dans une fenêtre sombre et moderne, toujours au premier plan.
 
 L'interface est une page web (HTML/CSS/JS) affichée par WebView2 via [pywebview] ; toute la logique reste en Python.
 
@@ -220,12 +220,20 @@ Ce que fait CCleaner, sans compte ni publicité, en six onglets :
 - Recherche Ctrl+K : « Nettoyer le PC », « Programmes au démarrage », « Désinstaller ou mettre à jour un programme », « Trouver les fichiers en double »…
 
 ### Performances
-Comme le Gestionnaire des tâches, en direct (une mesure par seconde, courbes des 60 dernières secondes) :
-- Quatre tuiles : **Processeur**, **Mémoire**, **Disques** (lecture, écriture), **Réseau** (réception, envoi). Clic sur une tuile : son détail (courbe, chiffres, processeurs logiques, composition de la mémoire et applications les plus gourmandes, disques physiques avec leurs lettres, cartes réseau avec adresses et débit du lien, applications connectées) ; un nouveau clic le replie
-- **Applications** : applications à fenêtre, processus en arrière-plan et processus de Windows, regroupés par programme (« Google Chrome (33) »), avec processeur, mémoire (privée, comme le Gestionnaire des tâches) et lectures-écritures ; tri par colonne, recherche, cellules colorées selon la charge. Clic : les processus du groupe et leur rôle (onglet, carte graphique, service réseau, service d'un svchost…)
+Deux onglets : **Moniteur** et **Analyse du réseau**.
+
+**Moniteur** — comme le Gestionnaire des tâches, en direct (une mesure par seconde, courbes des 60 dernières secondes) :
+- Tuiles : **Processeur**, **Mémoire**, **Disques** (lecture, écriture), **Réseau** (réception, envoi) et une tuile **GPU** par carte graphique (« GPU 0 », « GPU 1 » sur un portable à deux cartes). Clic sur une tuile : son détail (courbe, chiffres, processeurs logiques, composition de la mémoire et applications les plus gourmandes, disques physiques avec leurs lettres, cartes réseau avec adresses et débit du lien, applications connectées ; pour une carte graphique, mémoire dédiée et partagée, courbe de chaque moteur — 3D, copie, décodage et encodage vidéo — et applications qui l'utilisent) ; un nouveau clic le replie
+- **Applications** : applications à fenêtre, processus en arrière-plan et processus de Windows, regroupés par programme (« Google Chrome (33) »), avec processeur, mémoire (privée, comme le Gestionnaire des tâches), lectures-écritures et GPU (moteur le plus occupé, détail par carte en infobulle) ; tri par colonne, recherche, cellules colorées selon la charge. Clic : les processus du groupe et leur rôle (onglet, carte graphique, service réseau, service d'un svchost…)
 - Menu ⋯ ou clic droit : **Fermer** (comme la croix de la fenêtre), **Fin de tâche**, **Redémarrer l'Explorateur**, **Qu'est-ce que c'est ?**, afficher dans l'Explorateur. Les processus indispensables à Windows et Boostache lui-même ne peuvent pas être arrêtés ; un processus d'arrière-plan demande confirmation
 - **Pause** fige les courbes et la liste. Les mesures ne tournent que pendant que la section est affichée
 - Recherche Ctrl+K : « Performances du PC »
+
+**Analyse du réseau** :
+- **Test de débit Internet** : débit descendant et montant, latence et gigue, latence en charge (le réseau ralentit-il quand il est plein ? « bufferbloat »), avec la courbe en direct. Mesuré contre les serveurs de test de Cloudflare, 8 s dans chaque sens sur 4 connexions ; le débit retenu ignore la montée en charge. Résultat traduit (« suffisant pour : vidéo 4K, visioconférence, jeux en ligne »), connexion utilisée (Wi-Fi et son signal, ou carte filaire), historique des 50 derniers tests
+- **Wi-Fi** : réseau connecté, signal (%, dBm, qualité) et sa courbe des 2 dernières minutes, bande, canal et largeur, norme (Wi-Fi 4 à 7), débit du lien, sécurité, point d'accès ; conseils (signal faible, sécurité dépassée, 5 GHz disponible, canal encombré)
+- **Réseaux à proximité** : analyseur de canaux par bande (2,4 / 5 / 6 GHz), chaque réseau dessiné sur les canaux qu'il occupe, liste avec signal, canal, largeur, norme et sécurité (réseaux ouverts signalés), canal le moins encombré. API Wi-Fi de Windows, sans droits d'administrateur
+- Recherche Ctrl+K : « Tester le débit Internet », « Analyser le Wi-Fi »
 
 ### Lecture à voix haute
 - Boutons **Lire** sous chaque réponse (conversations, assistant, documents, propositions et brouillon amélioré de WhatsApp et Gmail, réponses et résumés de Gmail), des consoles, notes, du presse-papiers, des transcriptions et des messages de l'assistant ; clic droit sur un e-mail résumé ou sur une proposition de réponse : **Lire**
@@ -389,6 +397,9 @@ boostache/
 ├── programs.py           # Programmes : applications installées, désinstallation, mises à jour par winget
 ├── diskuse.py            # Espace disque (taille des dossiers) et doublons
 ├── perf.py               # Performances : processeur, mémoire, disques, réseau, applications (Gestionnaire des tâches), fin de tâche
+├── gpu.py                # Performances : cartes graphiques (DXGI), utilisation des moteurs et mémoire (compteurs PDH)
+├── speedtest.py          # Analyse du réseau : test de débit (serveurs Cloudflare), latence en charge, historique
+├── wifi.py               # Analyse du réseau : connexion Wi-Fi, réseaux à proximité, encombrement des canaux (wlanapi)
 ├── admin.py              # Commande d'un module lancée dans un processus à part, en administrateur (UAC) ou non, avec progression
 ├── terminals.py          # Consoles : shells ConPTY (pywinpty)
 ├── notes.py              # Notes

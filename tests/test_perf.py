@@ -12,6 +12,7 @@ import time
 import unittest
 from unittest import mock
 
+import gpu
 import perf
 
 
@@ -118,6 +119,63 @@ class EndTaskTest(unittest.TestCase):
         self.assertEqual(res, {"ok": True, "left": []})
 
 
+class GpuTest(unittest.TestCase):
+    ADAPTERS = [{"id": "gpu0", "luid": "0x00000000_0x00017e70"}, {"id": "gpu1", "luid": "0x00000000_0x00018258"}]
+
+    def test_summarize_like_task_manager(self):
+        intel = "luid_0x00000000_0x00017E70_phys_0"
+        nv = "luid_0x00000000_0x00018258_phys_0"
+        engines = [
+            (f"pid_10_{intel}_eng_0_engtype_3D", 30.0),
+            (f"pid_11_{intel}_eng_0_engtype_3D", 25.0),         # même moteur : les processus s'additionnent
+            (f"pid_10_{intel}_eng_2_engtype_VideoDecode", 70.0),
+            (f"pid_12_{nv}_eng_0_engtype_3D", 12.5),
+            (f"pid_12_{nv}_eng_3_engtype_Copy", 4.0),
+            (f"pid_13_{nv}_eng_9_engtype_", 0.0),
+            ("pid_14_luid_0x00000000_0x000181E5_phys_0_eng_0_engtype_3D", 99.0),   # carte logicielle : ignorée
+        ]
+        gpus, pids = gpu.summarize(engines, [(intel, 0), (nv, 6e9)], [(intel, 1e9), (nv, 2e8)],
+                                   [(f"pid_12_{nv}", 5e9), (f"pid_4_{nv}", 4e6)], self.ADAPTERS)
+        self.assertEqual(gpus["gpu0"]["u"], 70.0)                     # moteur le plus occupé
+        self.assertEqual(gpus["gpu0"]["e"], {"3D": 55.0, "VideoDecode": 70.0})
+        self.assertEqual((gpus["gpu0"]["d"], gpus["gpu0"]["s"]), (0, 1_000_000_000))
+        self.assertEqual(gpus["gpu1"]["u"], 12.5)
+        self.assertEqual(gpus["gpu1"]["d"], 6_000_000_000)
+        self.assertNotIn("", gpus["gpu1"]["e"])
+        self.assertEqual(pids[10], {"gpu0": [70.0, 0]})
+        self.assertEqual(pids[11], {"gpu0": [25.0, 0]})
+        self.assertEqual(pids[12], {"gpu1": [12.5, 5_000_000_000]})
+        self.assertEqual(pids[4], {"gpu1": [0.0, 4_000_000]})
+        self.assertNotIn(14, pids)
+
+    def test_live_reading(self):
+        mon = gpu.GpuMonitor()
+        adapters = mon.adapters()
+        if not adapters:
+            self.skipTest("aucune carte graphique matérielle")
+        try:
+            mon.sample()
+            time.sleep(0.5)
+            gpus, _ = mon.sample()
+        finally:
+            mon.close()
+        self.assertEqual(set(gpus), {a["id"] for a in adapters})
+        for v in gpus.values():
+            self.assertTrue(0 <= v["u"] <= 100)
+            self.assertGreaterEqual(v["d"] + v["s"], 0)
+
+    def test_groups_carry_gpu(self):
+        svc = perf.PerfService()
+        svc._gpu_pids = {os.getpid(): {"gpu0": [42.0, 1 << 20]}}
+        groups = svc._read_procs()["groups"]
+        own = next(g for g in groups if g["key"] == perf.OWN_KEY)
+        self.assertEqual(own["gpu"], 42.0)
+        self.assertEqual(own["gpus"], {"gpu0": [42.0, 1 << 20]})
+        self.assertEqual(own["procs"][0]["gpu"], 42.0)
+        self.assertTrue(all(g["gpus"] == {} for g in groups if g["key"] != perf.OWN_KEY and not g["gpu"]
+                            and all(p["pid"] not in svc._gpu_pids for p in g["procs"])))
+
+
 class SamplingTest(unittest.TestCase):
     def test_poll_history_and_idle_stop(self):
         svc = perf.PerfService()
@@ -131,6 +189,7 @@ class SamplingTest(unittest.TestCase):
             self.assertEqual(len(s["cores"]), os.cpu_count())
             self.assertGreater(s["mem"]["total"], s["mem"]["used"])
             self.assertIsNotNone(r["procs"])
+            self.assertIsInstance(s["gpu"], dict)
             # Lecture suivante : seulement les nouvelles mesures
             again = svc.poll(s["seq"], r["procs"]["seq"])
             self.assertTrue(all(x["seq"] > s["seq"] for x in again["samples"]))

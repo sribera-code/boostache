@@ -379,7 +379,11 @@ const ACTIONS = [
   { label: "Trouver les fichiers en double", icon: "files", keywords: "doublons copies identiques",
     section: "cleaner", run: () => reveal("cleaner", { tab: "dupes" }) },
   { label: "Performances du PC", icon: "gauge", keywords: "gestionnaire des taches processeur cpu memoire ram reseau disque applications processus fin de tache moniteur",
-    section: "perf", run: () => reveal("perf") },
+    section: "perf", run: () => reveal("perf", { tab: "monitor" }) },
+  { label: "Tester le débit Internet", icon: "wifi", keywords: "speedtest vitesse connexion internet debit descendant montant latence ping fibre box",
+    section: "perf", run: () => reveal("perf", { tab: "net", action: "speedtest" }) },
+  { label: "Analyser le Wi-Fi", icon: "wifi", keywords: "wifi wlan signal canal reseaux sans fil box routeur interference",
+    section: "perf", run: () => reveal("perf", { tab: "net", action: "scan" }) },
 ];
 
 /** Affiche une section, puis ce que sa vue sait montrer (résultat de recherche, action). */

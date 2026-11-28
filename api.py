@@ -1082,6 +1082,28 @@ class Api:
     def perf_restart_explorer(self):
         return self._app.perf.restart_explorer()
 
+    # Onglet Analyse du réseau (wifi.py, speedtest.py)
+    def net_wifi(self):
+        return self._app.wifi.status()
+
+    def net_scan(self):
+        return self._app.wifi.scan()
+
+    def net_speed_start(self):
+        return self._app.speedtest.start()
+
+    def net_speed_stop(self):
+        self._app.speedtest.stop()
+
+    def net_speed_state(self):
+        return self._app.speedtest.state()
+
+    def net_speed_history(self):
+        return self._app.speedtest.history()
+
+    def net_speed_clear(self):
+        return self._app.speedtest.clear_history()
+
     # ─────────────────────────────────────────
     #  Smartphone (téléphone branché en débogage USB)
     # ─────────────────────────────────────────

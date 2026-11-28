@@ -172,7 +172,8 @@ _DEFAULTS = {
     "cleaner_download_days": 0,            # … Téléchargements : âge minimal (jours, 0 : tous)
     "cleaner_registry_rules": None,        # … règles du registre analysées (None : toutes)
     "cleaner_last":         None,          # … dernier nettoyage {when, freed}
-    "perf_card":            "cpu",         # section Performances : détail affiché (cpu|mem|disk|net, "" : replié)
+    "perf_tab":             "monitor",     # section Performances : onglet (monitor|net)
+    "perf_card":            "cpu",         # section Performances : détail affiché (cpu|mem|disk|net|gpu0…, "" : replié)
 }
 
 

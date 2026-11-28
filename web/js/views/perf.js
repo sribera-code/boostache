@@ -1,9 +1,10 @@
-// Section Performances : processeur, mémoire, disques et réseau en direct
-// (60 dernières secondes), et applications ouvertes comme dans le Gestionnaire
-// des tâches (perf.py).
+// Section Performances : processeur, mémoire, disques, réseau et cartes
+// graphiques en direct (60 dernières secondes), et applications ouvertes comme
+// dans le Gestionnaire des tâches (perf.py, gpu.py).
 import { h, debounce } from "../dom.js";
 import { ico, iconButton, toast, openModal, openMenu, openMenuBelow } from "../ui.js";
 import { fill, bytes, num, count, appIcon, iconLoader, explainPopover } from "./cleaner_common.js";
+import { createNetPanel } from "./perf_net.js";
 
 const HISTORY = 60;
 const POLL_MS = 1000;
@@ -19,7 +20,22 @@ const KINDS = [
   ["background", "Processus en arrière-plan"],
   ["windows", "Processus Windows"],
 ];
-const COLS = [["name", "Nom"], ["cpu", "Processeur"], ["mem", "Mémoire"], ["io", "Disque"]];
+const COLS = [["name", "Nom"], ["cpu", "Processeur"], ["mem", "Mémoire"], ["io", "Disque"], ["gpu", "GPU"]];
+const isGpu = (id) => /^gpu\d+$/.test(id || "");
+
+// Moteurs des cartes graphiques : nom français, et ceux toujours montrés (dans l'ordre)
+const ENGINES = {
+  "3D": "3D", Copy: "Copie", VideoDecode: "Décodage vidéo", VideoEncode: "Encodage vidéo",
+  VideoProcessing: "Traitement vidéo", Compute: "Calcul", Cuda: "CUDA", Graphics: "Graphismes",
+  LegacyOverlay: "Superposition", Overlay: "Superposition", Security: "Sécurité", VR: "Réalité virtuelle",
+  OFA: "Flux optique", Crypto: "Chiffrement",
+};
+const MAIN_ENGINES = ["3D", "Copy", "VideoDecode", "VideoEncode"];
+function engineLabel(t) {
+  const m = /^(.*?)(?:_(\d+))?$/.exec(t);
+  const base = ENGINES[m[1]] || m[1].replace(/([a-z])([A-Z])/g, "$1 $2");
+  return m[2] && m[2] !== "0" ? `${base} ${m[2]}` : base;
+}
 
 // ── Mise en forme ──────────────────────────
 const fr = (v, digits = 1) => Number(v || 0).toLocaleString("fr-FR", { maximumFractionDigits: digits });
@@ -142,18 +158,61 @@ function drawChart(canvas, series, { max = 100, grid = true } = {}) {
   c.setLineDash([]);
 }
 
+const TABS = [
+  ["monitor", "Moniteur", "gauge", createPerfPanel],
+  ["net", "Analyse du réseau", "wifi", createNetPanel],
+];
+
+/** Section Performances : onglets Moniteur (Gestionnaire des tâches) et Analyse du réseau (débit, Wi-Fi). */
 export function createPerfView(ctx) {
-  const panel = createPerfPanel(ctx);
-  const el = h("section", { class: "pf-view", tabindex: "-1" },
-    h("header", { class: "view-head" }, h("span", { class: "view-title", text: "Performances" }),
-      h("span", { class: "head-spacer" }), h("div", { class: "cl-head-actions" }, ...panel.actions)),
-    panel.el);
+  const { store } = ctx;
+  let current = TABS.some((t) => t[0] === store.settings.perf_tab) ? store.settings.perf_tab : "monitor";
+  let visible = false;
+  const panels = new Map();
+  const tabs = h("div", { class: "segmented cl-tabs", role: "tablist" }, ...TABS.map(([id, label, icon]) => h("button", {
+    type: "button", role: "tab", dataset: { tab: id, tip: label }, "aria-label": label, onClick: () => show(id),
+  }, ico(icon, 14), h("span", { class: "cl-tab-label", text: label }))));
+  const actions = h("div", { class: "cl-head-actions" });
+  const body = h("div", { class: "cl-body" });
+  const el = h("section", { class: "pf-view cl", tabindex: "-1" },
+    h("header", { class: "view-head cl-head" }, h("span", { class: "view-title", text: "Performances" }), tabs,
+      h("span", { class: "head-spacer" }), actions),
+    body);
+
+  function panel(id) {
+    if (!panels.has(id)) {
+      const p = TABS.find((t) => t[0] === id)[3](ctx);
+      panels.set(id, p);
+      body.append(p.el);
+    }
+    return panels.get(id);
+  }
+
+  function show(id, save = true) {
+    if (current !== id && visible) panels.get(current)?.onHide?.();
+    current = id;
+    for (const b of tabs.children) {
+      b.classList.toggle("active", b.dataset.tab === id);
+      b.setAttribute("aria-selected", b.dataset.tab === id ? "true" : "false");
+    }
+    const p = panel(id);
+    for (const [pid, x] of panels) x.el.hidden = pid !== id;
+    fill(actions, ...(p.actions || []));
+    if (visible) p.onShow?.();
+    if (save && store.settings.perf_tab !== id) ctx.saveSetting("perf_tab", id);
+  }
+  show(current, false);
+
   return {
     el,
-    onShow: () => panel.onShow(),
-    onHide: () => panel.onHide(),
-    onWindowShown: () => panel.onWindowShown(),
+    onShow() { visible = true; panels.get(current)?.onShow?.(); },
+    onHide() { visible = false; panels.get(current)?.onHide?.(); },
+    onWindowShown: () => panels.get(current)?.onWindowShown?.(),
     focus() { el.focus({ preventScroll: true }); },
+    reveal(target) {
+      if (target?.tab && TABS.some((t) => t[0] === target.tab)) show(target.tab);
+      if (target?.action) panels.get(current)?.run?.(target.action);
+    },
   };
 }
 
@@ -165,7 +224,8 @@ function createPerfPanel(ctx) {
   let procs = null;
   let procsSeq = 0;
   let conns = null;
-  let selected = ["cpu", "mem", "disk", "net"].includes(store.settings.perf_card) ? store.settings.perf_card : "cpu";
+  let selected = ["cpu", "mem", "disk", "net"].includes(store.settings.perf_card) || isGpu(store.settings.perf_card)
+    ? store.settings.perf_card : "cpu";
   let detailOpen = store.settings.perf_card !== "";
   let paused = false;
   let active = false;
@@ -182,17 +242,31 @@ function createPerfPanel(ctx) {
 
   // ── Tuiles ───────────────────────────────
   const cards = new Map();
-  const cardsBox = h("div", { class: "pf-cards" }, ...CARDS.map(([id, label, iconName]) => {
+  function makeCard(id, label, iconName) {
     const value = h("span", { class: "pf-card-value" });
     const sub = h("span", { class: "pf-card-sub" });
     const spark = h("canvas", { class: "pf-spark" });
-    const el = h("button", { class: `pf-card pf-${id}`, type: "button", dataset: { card: id }, onClick: () => select(id, true) },
+    const el = h("button", { class: `pf-card pf-${isGpu(id) ? "gpu" : id}`, type: "button", dataset: { card: id }, onClick: () => select(id, true) },
       h("span", { class: "pf-card-head" }, ico(iconName, 14), h("span", { class: "pf-card-title", text: label }),
         h("span", { class: "pf-card-chev" }, ico("chevron-down", 13))),
       value, sub, spark);
     cards.set(id, { el, value, sub, spark });
     return el;
-  }));
+  }
+  const cardsBox = h("div", { class: "pf-cards" }, ...CARDS.map(([id, label, iconName]) => makeCard(id, label, iconName)));
+
+  /** Une tuile par carte graphique (GPU 0, GPU 1…), après les quatre autres. */
+  function syncGpuCards() {
+    const gpus = info?.gpus || [];
+    const ids = new Set(gpus.map((g) => g.id));
+    for (const id of [...cards.keys()]) if (isGpu(id) && !ids.has(id)) { cards.get(id).el.remove(); cards.delete(id); }
+    for (const g of gpus) if (!cards.has(g.id)) cardsBox.append(makeCard(g.id, `GPU ${g.index}`, "gpu"));
+    cardsBox.style.setProperty("--pf-n", String(cards.size));
+    cardsBox.classList.toggle("many", cards.size > 4);
+    el.classList.toggle("pf-no-gpu", !gpus.length);
+    select(isGpu(selected) && !ids.has(selected) ? "cpu" : selected);
+    renderProcs();
+  }
 
   // ── Détail de la tuile choisie ───────────
   const dTitle = h("span", { class: "pf-d-title" });
@@ -278,7 +352,7 @@ function createPerfPanel(ctx) {
   async function loadInfo() {
     infoAt = Date.now();
     info = await api.perf_info();
-    renderLive();
+    syncGpuCards();
   }
 
   /** Carte réseau apparue (Wi-Fi connecté…) : informations relues. */
@@ -286,7 +360,9 @@ function createPerfPanel(ctx) {
     if (!info || Date.now() - infoAt < 10000) return;
     const known = new Set(info.interfaces.map((i) => i.name));
     const names = Object.keys(s.net || {});
-    if (names.length !== known.size || names.some((n) => !known.has(n))) loadInfo();
+    const gpus = Object.keys(s.gpu || {}).sort().join("|");
+    if (names.length !== known.size || names.some((n) => !known.has(n))
+      || gpus !== (info.gpus || []).map((g) => g.id).sort().join("|")) loadInfo();
   }
 
   async function loadConnections() {
@@ -325,9 +401,18 @@ function createPerfPanel(ctx) {
     setCard("net", `↓ ${rate(rx)}`, `↑ ${rate(tx)}${ifaces.length ? ` · ${ifaces.map((i) => i.name).join(", ")}` : ""}`,
       [{ values: series((x) => sum(x.net, 0)), color: color("net"), fill: true },
         { values: series((x) => sum(x.net, 1)), color: color("net"), dash: true }], netMax);
+    for (const g of info?.gpus || []) {
+      const v = s.gpu?.[g.id];
+      setCard(g.id, v ? pct(v.u) : "–", g.name, [{ values: series((x) => x.gpu?.[g.id]?.u || 0), color: color("gpu"), fill: true }], 100);
+    }
 
     // Détail
     if (!detailOpen) return;
+    if (isGpu(selected)) {
+      renderGpu(s);
+      renderExtra(s);
+      return;
+    }
     const d = {
       cpu: () => {
         dTitle.textContent = "Processeur";
@@ -385,8 +470,27 @@ function createPerfPanel(ctx) {
     renderExtra(s);
   }
 
+  function renderGpu(s) {
+    const g = (info?.gpus || []).find((x) => x.id === selected);
+    if (!g) return;
+    const v = s.gpu?.[g.id] || { u: 0, d: 0, s: 0, e: {} };
+    dTitle.textContent = `GPU ${g.index}`;
+    dSub.textContent = g.name;
+    dScale.textContent = "100 %";
+    drawChart(chart, [{ values: series((x) => x.gpu?.[g.id]?.u || 0), color: color("gpu"), fill: true }], { max: 100 });
+    fill(legend);
+    const mem = (used, total) => (total ? `${bytes(used)} sur ${bytes(total)}` : bytes(used));
+    setFacts([
+      ["Utilisation", pct(v.u)],
+      g.dedicated || v.d ? ["Mémoire dédiée", mem(v.d, g.dedicated)] : null,
+      ["Mémoire partagée", mem(v.s, g.shared)],
+      g.dedicated || v.d ? ["Mémoire du GPU", mem(v.d + v.s, g.dedicated + g.shared)] : null,
+    ]);
+  }
+
   function setCard(id, value, sub, ser, max) {
     const c = cards.get(id);
+    if (!c) return;
     c.value.textContent = value;
     c.sub.textContent = sub;
     drawChart(c.spark, ser, { max, grid: false });
@@ -403,8 +507,14 @@ function createPerfPanel(ctx) {
 
   // Processeurs logiques (mini-courbes), disques, cartes réseau, applications connectées
   const coreCanvases = [];
+  let engineSig = "";
   function renderExtra(s) {
     if (!s) return;
+    if (isGpu(selected)) {
+      renderGpuExtra(s);
+      return;
+    }
+    engineSig = "";
     if (selected === "cpu") {
       const n = s.cores.length;
       if (coreCanvases.length !== n || !extra.querySelector(".pf-cores")) {
@@ -479,6 +589,45 @@ function createPerfPanel(ctx) {
         : shown.length ? h("div", { class: "pf-conns" }, ...shown.map(connRow))
           : h("div", { class: "muted", text: "Aucune connexion établie." }),
       h("div", { class: "pf-note", text: "Windows ne donne pas le débit de chaque application sans droits d'administrateur : la liste montre leurs connexions ouvertes." }));
+  }
+
+  /** Moteurs (3D, copie, vidéo… et ceux qui ont travaillé dans la minute), applications qui utilisent la carte. */
+  function renderGpuExtra(s) {
+    const gid = selected;
+    const seen = new Set();
+    for (const x of hist) for (const [t, v] of Object.entries(x.gpu?.[gid]?.e || {})) if (v > 0 || MAIN_ENGINES.includes(t)) seen.add(t);
+    const types = [...seen].sort((a, b) => {
+      const ia = MAIN_ENGINES.indexOf(a), ib = MAIN_ENGINES.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+    });
+    const sig = `${gid}:${types.join("|")}`;
+    if (sig !== engineSig || !extra.querySelector(".pf-gpu-users")) {
+      engineSig = sig;
+      coreCanvases.length = 0;
+      const grid = h("div", { class: "pf-cores" });
+      for (const t of types) {
+        const cv = h("canvas", { class: "pf-core-chart" });
+        const val = h("span", { class: "pf-core-val" });
+        coreCanvases.push({ cv, val, t });
+        grid.append(h("div", { class: "pf-core" }, h("span", { class: "pf-core-head" }, h("span", { text: engineLabel(t), dataset: { tip: t } }), val), cv));
+      }
+      fill(extra, h("div", { class: "pf-extra-title", text: "Moteurs" }),
+        types.length ? grid : h("div", { class: "muted", text: "Lecture…" }), h("div", { class: "pf-gpu-users" }));
+    }
+    for (const { cv, val, t } of coreCanvases) {
+      val.textContent = pct(s.gpu?.[gid]?.e?.[t] || 0);
+      drawChart(cv, [{ values: series((x) => x.gpu?.[gid]?.e?.[t] || 0), color: color("gpu"), fill: true }], { max: 100, grid: false });
+    }
+    const users = extra.querySelector(".pf-gpu-users");
+    const top = (procs?.groups || []).filter((g) => g.gpus?.[gid])
+      .sort((a, b) => b.gpus[gid][0] - a.gpus[gid][0] || b.gpus[gid][1] - a.gpus[gid][1]).slice(0, 8);
+    const maxMem = Math.max(1, ...top.map((g) => g.gpus[gid][1]));
+    fill(users, h("div", { class: "pf-extra-title", text: "Applications qui l'utilisent" }),
+      ...(top.length ? top.map((g) => {
+        const [u, ded] = g.gpus[gid];
+        return topRow(g, `${pct(u)}${ded ? ` · ${bytes(ded)}` : ""}`, u > 0 ? u / 100 : ded / maxMem / 4);
+      }) : [h("div", { class: "muted", text: procs ? "Aucune application n'utilise cette carte en ce moment." : "Lecture…" })]),
+      h("div", { class: "pf-note", text: "Pourcentage : moteur le plus occupé par l'application. Taille : mémoire dédiée de la carte qu'elle occupe." }));
   }
 
   function topRow(g, value, frac) {
@@ -558,6 +707,7 @@ function createPerfPanel(ctx) {
     setTotal("cpu", s ? pct(s.cpu) : "");
     setTotal("mem", s ? pct((s.mem.used / memTotal) * 100) : "");
     setTotal("io", rate(totalIo));
+    setTotal("gpu", s && info?.gpus?.length ? pct(Math.max(0, ...Object.values(s.gpu || {}).map((v) => v.u))) : "");
     const t = procs.totals || {};
     procSummary.textContent = `${count(t.processes || 0, "processus", "processus")} · ${count(t.threads || 0, "thread", "threads")}`;
 
@@ -617,7 +767,8 @@ function createPerfPanel(ctx) {
     const n = h("span", { class: "pf-n" });
     const tags = h("span", { class: "pf-tags" });
     const sub = h("span", { class: "pf-sub" });
-    const cells = { cpu: h("span", { class: "pf-cell pf-c-cpu" }), mem: h("span", { class: "pf-cell pf-c-mem" }), io: h("span", { class: "pf-cell pf-c-io" }) };
+    const cells = { cpu: h("span", { class: "pf-cell pf-c-cpu" }), mem: h("span", { class: "pf-cell pf-c-mem" }),
+      io: h("span", { class: "pf-cell pf-c-io" }), gpu: h("span", { class: "pf-cell pf-c-gpu" }) };
     const row = { g, chevron, img, label, n, tags, sub, cells };
     row.more = iconButton("ellipsis", "Plus", () => openMenuBelow(groupMenu(row.g), row.more, "right"), { size: 14, cls: "sm" });
     row.main = h("div", { class: "pf-row pf-group", dataset: { key: g.key },
@@ -625,7 +776,7 @@ function createPerfPanel(ctx) {
       onContextmenu: (ev) => { ev.preventDefault(); openMenu(groupMenu(row.g), ev.clientX, ev.clientY); } },
     h("span", { class: "pf-name" }, chevron, img, h("span", { class: "pf-name-text" },
       h("span", { class: "pf-name-line" }, label, n, tags), sub)),
-    cells.cpu, cells.mem, cells.io, row.more);
+    cells.cpu, cells.mem, cells.io, cells.gpu, row.more);
     row.children = h("div", { class: "pf-children" });
     row.el = h("div", { class: "pf-group-box", dataset: { key: g.key } }, row.main, row.children);
     return row;
@@ -650,7 +801,10 @@ function createPerfPanel(ctx) {
     row.cells.cpu.textContent = pct(g.cpu);
     row.cells.mem.textContent = bytes(g.mem);
     row.cells.io.textContent = rate(g.io);
+    row.cells.gpu.textContent = pct(g.gpu);
+    row.cells.gpu.dataset.tip = gpuTip(g);
     heat(row.cells.cpu, g.cpu / 100);
+    heat(row.cells.gpu, g.gpu / 100);
     heat(row.cells.mem, g.mem / memTotal * 4);
     heat(row.cells.io, g.io / (20 * 1024 * 1024));
     const open = expanded.has(g.key);
@@ -660,6 +814,13 @@ function createPerfPanel(ctx) {
     row.children.hidden = !open;
     if (open) fill(row.children, ...g.procs.map((p) => childRow(g, p)));
     else if (row.children.firstChild) fill(row.children);
+  }
+
+  /** Infobulle de la cellule GPU : utilisation et mémoire dédiée sur chaque carte. */
+  function gpuTip(g) {
+    const names = new Map((info?.gpus || []).map((x) => [x.id, `GPU ${x.index}`]));
+    return Object.entries(g.gpus || {})
+      .map(([gid, [u, ded]]) => `${names.get(gid) || gid} : ${pct(u)}${ded ? `, ${bytes(ded)} de mémoire dédiée` : ""}`).join("\n");
   }
 
   function childRow(g, p) {
@@ -680,7 +841,7 @@ function createPerfPanel(ctx) {
     h("span", { class: "pf-name" }, h("span", { class: "pf-pid", text: `PID ${p.pid}` }),
       h("span", { class: `pf-child-title${!p.titles[0] && what && what === args(d?.cmdline) ? " mono" : ""}`, text: title })),
     h("span", { class: "pf-cell pf-c-cpu", text: pct(p.cpu) }), h("span", { class: "pf-cell pf-c-mem", text: bytes(p.mem) }),
-    h("span", { class: "pf-cell pf-c-io", text: rate(p.io) }), end);
+    h("span", { class: "pf-cell pf-c-io", text: rate(p.io) }), h("span", { class: "pf-cell pf-c-gpu", text: pct(p.gpu) }), end);
   }
 
   async function toggleExpand(g) {
@@ -735,7 +896,7 @@ function createPerfPanel(ctx) {
       "Catégorie": KINDS.find((k) => k[0] === g.kind)?.[1],
       "Processus": g.procs.length > 1 ? String(g.procs.length) : "",
       "Fenêtres": g.windows.slice(0, 3).join(" ; "),
-      "Mémoire": bytes(g.mem), "Processeur": pct(g.cpu),
+      "Mémoire": bytes(g.mem), "Processeur": pct(g.cpu), "Carte graphique": g.gpu ? pct(g.gpu) : "",
     };
     const row = rows.get(g.key);
     explainPopover(ctx, row?.more || row?.main || el, `perf:${g.key}`, g.label, facts);

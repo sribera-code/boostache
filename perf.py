@@ -1,5 +1,5 @@
-"""Section Performances : processeur, mémoire, disques, réseau et applications
-ouvertes, comme le Gestionnaire des tâches.
+"""Section Performances : processeur, mémoire, disques, réseau, cartes
+graphiques (gpu.py) et applications ouvertes, comme le Gestionnaire des tâches.
 
 L'échantillonnage (une mesure par seconde, 60 s d'historique) ne tourne que
 tant que la page le lit : sans lecture pendant IDLE_STOP secondes, le fil
@@ -20,6 +20,7 @@ from ctypes import wintypes
 
 import psutil
 
+import gpu
 import startup
 import winutil
 from engine import logger
@@ -297,6 +298,8 @@ class PerfService:
         self._letters: dict[int, list[str]] = {}
         self._ifnames: set[str] | None = None       # cartes réseau actives (mesurées)
         self._own = {os.getpid()}
+        self._gpu = gpu.GpuMonitor()
+        self._gpu_pids: dict[int, dict[str, list]] = {}   # pid → {carte: [%, mémoire dédiée]}
         self.paused = False
 
     # ── Lecture par la page ──────────────────
@@ -327,6 +330,8 @@ class PerfService:
             "mem_total": mem.total, "boot": psutil.boot_time(),
             "disks": [{"id": d, "label": disk_label(d, self._letters)} for d in disks],
             "interfaces": self._interfaces(),
+            "gpus": [{k: a[k] for k in ("id", "index", "name", "vendor", "dedicated", "shared")}
+                     for a in self._gpu.adapters(refresh=True)],
         }
 
     def _interfaces(self) -> list[dict]:
@@ -491,6 +496,8 @@ class PerfService:
                 with self._lock:
                     self._thread = None
                     self._samples.clear()
+                self._gpu.close()
+                self._gpu_pids = {}
                 return
             next_at += TICK
             time.sleep(max(0.05, next_at - time.monotonic()))
@@ -551,8 +558,13 @@ class PerfService:
                     busy = max(0, c.read_time + c.write_time - old.read_time - old.write_time) / (dt * 10)
                     disk[name] = [round(r), round(w), round(min(100.0, busy), 1)]
         self._prev_disk = (now, dcount)
+        try:
+            gpus, self._gpu_pids = self._gpu.sample()
+        except Exception as e:
+            logger.log(f"Performances : carte graphique illisible : {e}", level="warning")
+            gpus, self._gpu_pids = {}, {}
         return {"t": time.time(), "cpu": round(cpu, 1), "cores": [round(c, 1) for c in cores], "mem": mem,
-                "net": net, "disk": disk}
+                "net": net, "disk": disk, "gpu": gpus}
 
     def _last_raw(self) -> list[dict]:
         try:
@@ -574,6 +586,7 @@ class PerfService:
         raw = read_processes()
         dt = now - self._prev_procs_at if self._prev_procs_at else 0.0
         windows, app_paths = app_windows()
+        gpu_pids = self._gpu_pids
         prev = self._prev_procs
         seen = {}
         groups: dict[str, dict] = {}
@@ -599,16 +612,23 @@ class PerfService:
             g = groups.get(gkey)
             if not g:
                 g = groups[gkey] = {"key": gkey, "name": name, "path": path, "cpu": 0.0, "mem": 0, "io": 0.0,
-                                    "threads": 0, "handles": 0, "procs": [], "windows": []}
+                                    "gpu": 0.0, "gpus": {}, "threads": 0, "handles": 0, "procs": [], "windows": []}
+            pg = gpu_pids.get(pid) or {}
+            pgpu = max((v[0] for v in pg.values()), default=0.0)
+            for gid, (u, ded) in pg.items():
+                slot = g["gpus"].setdefault(gid, [0.0, 0])
+                slot[0] += u
+                slot[1] += ded
             g["cpu"] += cpu
             g["mem"] += p["mem"]
             g["io"] += io
+            g["gpu"] += pgpu
             g["threads"] += p["threads"]
             g["handles"] += p["handles"]
             titles = windows.get(pid, [])
             g["windows"] += titles
             g["procs"].append({"pid": pid, "ppid": p["ppid"], "cpu": round(cpu, 2), "mem": p["mem"], "io": round(io),
-                               "threads": p["threads"], "handles": p["handles"], "titles": titles,
+                               "gpu": pgpu, "threads": p["threads"], "handles": p["handles"], "titles": titles,
                                "own": own})
         self._prev_procs = seen
         self._prev_procs_at = now
@@ -632,6 +652,8 @@ class PerfService:
             g["own"] = any(pr["own"] for pr in g["procs"])
             g["cpu"] = round(g["cpu"], 2)
             g["io"] = round(g["io"])
+            g["gpu"] = round(min(100.0, g["gpu"]), 1)
+            g["gpus"] = {gid: [round(min(100.0, u), 1), ded] for gid, (u, ded) in g["gpus"].items() if u or ded}
             g["procs"].sort(key=lambda pr: -pr["mem"])
             out.append(g)
         return {"groups": out, "totals": totals}

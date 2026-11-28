@@ -7,6 +7,7 @@ fermée, rappelée depuis le tray ou un raccourci) et fournit l'état initial à
 l'interface.
 """
 
+import re
 import sys
 import threading
 from pathlib import Path
@@ -29,6 +30,8 @@ from cleaner import CleanerService, ExplainService, RegistryService, StartupServ
 from compare import CompareService
 from diskuse import DiskService
 from perf import PerfService
+from speedtest import SpeedTest
+from wifi import WifiService
 from engine import ICON_PATH, logger, tts, hotkey_manager
 from files import FilesService
 from gmail import GmailPane
@@ -192,6 +195,8 @@ class BoostacheApp:
         self.disk = DiskService(self.bridge)
         self.explain = ExplainService(self.bridge, self.chat)
         self.perf = PerfService()
+        self.wifi = WifiService()
+        self.speedtest = SpeedTest(self.bridge, self.wifi)
         # Recherche dans toutes les sections (Ctrl+K)
         self.search = SearchService(self)
         # Rappels (message arrivé, section Tâches) : voix et notification Windows
@@ -662,7 +667,7 @@ class BoostacheApp:
                 "mail_list", "mail_list_width", "gmail_auto_summary", "files_model", "files_auto_summary",
                 "calc_model", "recorder_model", "compare_model", "compare_auto_explain",
                 "weather_span", "phone_screen_off", "phone_keep_awake", "phone_keep_connected",
-                "cleaner_model", "cleaner_tab", "perf_card")},
+                "cleaner_model", "cleaner_tab", "perf_card", "perf_tab")},
             "data_dir":  str(DATA_DIR),
             "chat":      self.chat.snapshot() if self.chat else
                          {"available": False, "reason": NO_OLLAMA_LIB},
@@ -823,9 +828,14 @@ class BoostacheApp:
             if value not in ("junk", "registry", "startup", "programs", "disk", "dupes"):
                 return settings.get(key)
             settings.set(key, value)
+        elif key == "perf_tab":
+            # Section Performances : onglet affiché
+            if value not in ("monitor", "net"):
+                return settings.get(key)
+            settings.set(key, value)
         elif key == "perf_card":
             # Section Performances : détail affiché ("" : replié)
-            if value not in ("", "cpu", "mem", "disk", "net"):
+            if value not in ("", "cpu", "mem", "disk", "net") and not re.fullmatch(r"gpu\d{1,2}", str(value)):
                 return settings.get(key)
             settings.set(key, value)
         elif key == "weather_span":
