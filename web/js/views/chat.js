@@ -1,5 +1,5 @@
 // Vue Conversations : chat avec les modèles Ollama.
-import { h, throttle, plural, parseDate, formatHour, formatShort, formatDay, formatFullDate } from "../dom.js";
+import { h, throttle, plural, parseDate, formatHour, formatShort, formatDay, formatFullDate, isTyping } from "../dom.js";
 import { ico, iconButton, openLightbox, openMenu, openMenuBelow, TabStrip, toast, kbdCombo } from "../ui.js";
 import { renderMarkdown, renderMarkdownForCopy, splitThinking } from "../markdown.js";
 import { createComposer, createSuggestions, conversationSpeech } from "../composer.js";
@@ -750,6 +750,7 @@ export function createChatView(ctx, state) {
   }
 
   function paneMenu(t, ev) {
+    if (isTyping(ev.target)) return;   // question en cours de modification : menu natif (correcteur)
     ev.preventDefault();
     const sel = window.getSelection().toString();
     const has = t.data.messages.length > 0;

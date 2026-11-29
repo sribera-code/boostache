@@ -61,7 +61,6 @@ export function createNotesView(ctx, state) {
       t.save();
       if (t.slot === S.active) { updateStats(); setSaveState("editing"); }
     });
-    editor.addEventListener("contextmenu", (ev) => editorMenu(t, ev));
     editor.addEventListener("select", () => { if (t.slot === S.active) updateStats(); });
     S.tabs.set(t.slot, t);
     return t;
@@ -494,33 +493,6 @@ export function createNotesView(ctx, state) {
     if (!t) return;
     if (!t.editor.value.trim()) { toast("La note est vide.", "info"); return; }
     ctx.copy(t.editor.value, "Note copiée");
-  }
-
-  function insertText(t, text) {
-    t.editor.focus();
-    document.execCommand("insertText", false, text);   // conserve l'historique d'annulation
-  }
-
-  function editorMenu(t, ev) {
-    ev.preventDefault();
-    const sel = selection(t);
-    const has = !!t.editor.value;
-    openMenu([
-      { label: "Couper", icon: "scissors", hint: "Ctrl+X", disabled: !sel,
-        onSelect: async () => { if (await ctx.copy(sel, null)) { t.editor.focus(); document.execCommand("delete"); } } },
-      { label: "Copier", icon: "copy", hint: "Ctrl+C", disabled: !sel, onSelect: () => ctx.copy(sel, null) },
-      { label: "Coller", icon: "clipboard-paste", hint: "Ctrl+V",
-        onSelect: async () => { const text = await api.read_clipboard(); if (text) insertText(t, text); } },
-      { label: "Tout sélectionner", icon: "text-select", hint: "Ctrl+A", disabled: !has,
-        onSelect: () => { t.editor.focus(); t.editor.select(); } },
-      "-",
-      { label: "Lire la sélection", icon: "volume-2", disabled: !sel, onSelect: () => ctx.speak(sel, `note:${t.slot}`) },
-      { label: "Tout lire", icon: "volume-2", disabled: !has, onSelect: () => speak(t, "all") },
-      { label: "Dictée vocale", icon: "mic", hint: "Win+H", onSelect: () => dictate(t) },
-      "-",
-      { label: "Tout effacer", icon: "trash-2", danger: true, disabled: !has,
-        onSelect: () => { t.editor.focus(); t.editor.select(); document.execCommand("delete"); } },
-    ], ev.clientX, ev.clientY);
   }
 
   function speak(t, mode) {

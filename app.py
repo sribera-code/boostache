@@ -88,7 +88,12 @@ def _interface_url(on_core=None) -> str:
     intégré de pywebview perd des requêtes quand le navigateur charge les
     modules en rafale. Repli sur un serveur local si l'accroche échoue.
     on_core(CoreWebView2) est appelé dans le thread de l'interface une fois
-    le navigateur prêt (autres hôtes virtuels)."""
+    le navigateur prêt (autres hôtes virtuels).
+
+    Menu contextuel natif rétabli après pywebview (qui ne le laisse qu'en mode
+    --debug) : seul ce menu montre les suggestions du correcteur orthographique
+    (WebView2 n'en donne pas le texte à un menu dessiné par la page). La page
+    le bloque en dehors des champs de saisie (main.js)."""
     try:
         from webview.platforms import edgechromium
         from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
@@ -101,7 +106,10 @@ def _interface_url(on_core=None) -> str:
                     VIRTUAL_HOST, str(WEB_DIR), CoreWebView2HostResourceAccessKind.Allow)
                 if on_core:
                     on_core(sender.CoreWebView2)
-            return original(self, sender, args)
+            result = original(self, sender, args)
+            if args.IsSuccess:
+                sender.CoreWebView2.Settings.AreDefaultContextMenusEnabled = True
+            return result
 
         edgechromium.EdgeChrome.on_webview_ready = on_webview_ready
         return f"https://{VIRTUAL_HOST}/index.html"
