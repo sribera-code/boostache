@@ -95,6 +95,62 @@ class ParseTest(unittest.TestCase):
             weather.parse({"hourly": {"time": []}}, None)
 
 
+class RoadTest(unittest.TestCase):
+    """Route mouillée : bilan d'eau heure par heure."""
+
+    def run_hours(self, hours, rain=None, air=10.0, dew=8.0, wind=10.0, sun=0.0, cloud=100.0):
+        water, out = 0.0, []
+        for i in range(hours):
+            water, _ = weather.road_step(water, (rain or {}).get(i, 0.0), air, dew, wind, sun, cloud)
+            out.append(water)
+        return out
+
+    def test_rain_fills_up_to_capacity(self):
+        out = self.run_hours(2, rain={0: 5.0})
+        self.assertEqual(out[0], weather.ROAD_CAPACITY)               # le reste ruisselle
+
+    def test_sun_and_dry_air_dry_faster_than_a_grey_humid_night(self):
+        sunny = self.run_hours(6, rain={0: 2.0}, air=25, dew=10, wind=15, sun=700, cloud=10)
+        night = self.run_hours(6, rain={0: 2.0}, air=8, dew=7, wind=5, sun=0, cloud=95)
+        self.assertLess(sunny[-1], weather.ROAD_DRY)                  # sèche en quelques heures
+        self.assertGreater(night[-1], weather.ROAD_SOAKED)            # encore trempée
+
+    def test_dew_on_a_clear_calm_night_stays_light(self):
+        out = self.run_hours(12, air=2, dew=1.5, wind=2, sun=0, cloud=0)
+        self.assertGreater(out[-1], 0)
+        self.assertLess(out[-1], weather.ROAD_WET)                    # humide, pas mouillée
+
+    def test_fog_dampens_the_road(self):
+        out = self.run_hours(10, air=2, dew=2, wind=3, sun=0, cloud=100)
+        self.assertGreater(out[-1], weather.ROAD_DRY)                 # humide après une nuit de brouillard
+        self.assertLess(out[-1], weather.ROAD_WET)
+
+    def test_past_days_feed_the_model_but_are_not_shown(self):
+        # 3 jours dont 1 passé (pluie la veille au soir), aujourd'hui = 12 novembre
+        rain = [0.0] * 72
+        rain[22] = 3.0
+        fc = forecast_json(days=3, precipitation=rain, temperature_2m=[8.0] * 72, dew_point_2m=[7.5] * 72,
+                           wind_speed_10m=[5.0] * 72, cloud_cover=[100.0] * 72,
+                           shortwave_radiation_instant=[0.0] * 72)
+        fc["current"]["time"] = "2026-11-12T09:15"
+        f = weather.parse(fc, None)
+        self.assertEqual(len(f["times"]), 48)
+        self.assertEqual(f["times"][0], "2026-11-12T00:00")
+        self.assertEqual([d["date"] for d in f["days"]], ["2026-11-12", "2026-11-13"])
+        self.assertEqual([d["start"] for d in f["days"]], [0, 24])
+        self.assertEqual(len(f["road_water"]), 48)
+        self.assertGreater(f["road_water"][0], weather.ROAD_WET)        # pluie d'hier encore là
+        self.assertEqual(f["road_levels"][-1], weather.ROAD_CAPACITY)
+
+    def test_missing_hours_keep_the_water(self):
+        temps = [8.0] * 48
+        temps[5] = None
+        f = weather.parse(forecast_json(temperature_2m=temps, precipitation=[1.0] + [0.0] * 47), None)
+        self.assertIsNone(f["road_water"][5])
+        self.assertIsNone(f["road_temp"][5])
+        self.assertIsNotNone(f["road_water"][6])
+
+
 class PlaceTest(unittest.TestCase):
     def setUp(self):
         self.service = weather.WeatherService()

@@ -1,5 +1,5 @@
 // Vue Météo : prévision sur 14 jours en courbes défilantes (d'après weatherline ; données : weather.py).
-// Quatre graphiques (température, pluie et humidité, luminosité, vent) partagent la même échelle
+// Les graphiques (température, pluie et humidité, route, luminosité, vent) partagent la même échelle
 // horizontale : ils défilent ensemble, et survoler l'un lit la même heure sur tous.
 import { h, debounce, isTyping } from "../dom.js";
 import { ico, iconButton, toast, openPopover } from "../ui.js";
@@ -44,6 +44,17 @@ function tempColor(t) {
     }
   }
   return TEMP_STOPS[TEMP_STOPS.length - 1][1];
+}
+
+/** Route : niveau continu 0–4 (sèche, humide, mouillée, trempée), une unité par état. */
+const ROAD_STATES = ["Sèche", "Humide", "Mouillée", "Trempée"];
+const ROAD_STOPS = [[0, "#4ade80"], [1, "#facc15"], [2, "#60a5fa"], [3, "#818cf8"], [4, "#a78bfa"]]
+  .map(([t, c]) => [t, hex(c)]);
+function roadColor(level) {
+  if (!ok(level)) return WHITE;
+  const k = Math.max(0, Math.min(3.999, level));
+  const [ta, ca] = ROAD_STOPS[Math.floor(k)], [, cb] = ROAD_STOPS[Math.floor(k) + 1];
+  return ca.map((v, j) => v + (cb[j] - v) * (k - ta));
 }
 
 const ok = (v) => v != null && Number.isFinite(v);
@@ -201,6 +212,36 @@ function series(values, color, opts = {}) {
     ...opts, segs: segments(values) };
 }
 
+/** Eau sur la route (mm) → niveau 0–4 : linéaire entre les seuils [sèche, mouillée, trempée, maximum]. */
+function roadLevels(f) {
+  const bounds = [0, ...f.road_levels];
+  return f.road_water.map((w) => {
+    if (!ok(w)) return null;
+    for (let k = 1; k < bounds.length; k++) {
+      if (w <= bounds[k]) return k - 1 + (w - bounds[k - 1]) / (bounds[k] - bounds[k - 1]);
+    }
+    return 4;
+  });
+}
+
+/** Lecture de la route à l'heure i : état, verglas, et prochain changement (séchage ou pluie). */
+function roadText(f, level, i) {
+  if (!ok(level[i])) return ["–", ""];
+  const state = Math.min(3, Math.floor(level[i]));
+  const ice = state > 0 && ok(f.road_temp[i]) && f.road_temp[i] <= 0.5;
+  const when = (j) => (Math.floor(j / 24) === Math.floor(i / 24) ? `vers ${f.hours[j]}h`
+    : `${dayLabel(f.stamps[j])} vers ${f.hours[j]}h`);
+  let next = "";
+  if (state > 0) {
+    const j = level.findIndex((v, k) => k > i && ok(v) && v < 1);
+    next = j > 0 ? `sèche ${when(j)}` : "pas sèche d'ici la fin de la prévision";
+  } else {
+    const j = level.findIndex((v, k) => k > i && ok(v) && v >= 2);
+    next = j > 0 ? `mouillée ${when(j)}` : "sèche jusqu'à la fin de la prévision";
+  }
+  return [`${ROAD_STATES[state]}${ice ? " · verglas possible" : ""}`, next];
+}
+
 function buildCharts(f) {
   const hasBand = !!(f.temp_low && f.temp_high);
   const [tLo, tHi] = extent(f.temperature, f.apparent, hasBand && f.temp_low, hasBand && f.temp_high);
@@ -248,6 +289,7 @@ function buildCharts(f) {
         { kind: "line", color: () => rgba(WHITE, 0.6), text: (i) => `humidité ${fmt0(f.humidity[i])} %` },
       ],
     },
+    ...(f.road_water && f.road_levels ? [roadChart(f)] : []),
     {
       key: "light", title: "Luminosité", icon: "sun", color: COLORS.sun, height: 150,
       left: PERCENT, leftUnit: "%",
@@ -275,6 +317,24 @@ function buildCharts(f) {
       ],
     },
   ];
+}
+
+/** Route mouillée (bilan d'eau calculé par weather.py, pluie des jours précédents comprise). */
+function roadChart(f) {
+  const level = roadLevels(f);
+  f.road_level = level;
+  return {
+    key: "road", title: "Route", icon: "bike", color: COLORS.rain, height: 110,
+    left: { min: 0, max: 4, ticks: [0.5, 1.5, 2.5, 3.5], grid: [0, 1, 2, 3, 4], size: 9,
+      label: (v) => ROAD_STATES[Math.floor(v)].toLowerCase() }, leftUnit: "",
+    flags: { values: level.map((v, i) => ok(v) && v >= 1 && ok(f.road_temp[i]) && f.road_temp[i] <= 0.5),
+      color: "#e0f2fe" },
+    series: [series(level, COLORS.rain, { kind: "area", colorFn: roadColor, fill: 0.3 })],
+    readouts: [
+      { kind: "area", color: (i) => roadColor(level[i]), text: (i) => roadText(f, level, i)[0] },
+      { kind: "none", color: () => "transparent", text: (i) => roadText(f, level, i)[1] },
+    ],
+  };
 }
 
 // ─────────────────────────────────────────────
@@ -430,10 +490,20 @@ export function createWeatherView(ctx, state) {
     days.replaceChildren(...f.days.map((d, k) => {
       const ms = f.stamps[d.start];
       const rain = ok(d.precip) && d.precip >= 0.2 ? `${fmt1(d.precip)} mm` : "";
+      let dry = 0, light = 0;
+      if (f.road_level) {
+        for (let i = d.start; i < Math.min(d.start + 24, f.n); i++) {
+          if (!f.is_day[i] || !ok(f.road_level[i])) continue;
+          light++;
+          if (f.road_level[i] < 1) dry++;
+        }
+      }
+      const road = !light ? "" : dry === light ? "route sèche toute la journée"
+        : dry ? `route sèche ${dry} h sur ${light} h de jour` : "route mouillée toute la journée";
       return h("button", {
         class: "wx-day", type: "button",
         dataset: { tip: [dayLabel(ms), ok(d.precip_prob) ? `risque de pluie ${fmt0(d.precip_prob)} %` : "",
-          d.sunrise ? `soleil ${d.sunrise.slice(11)} – ${(d.sunset || "").slice(11)}` : ""].filter(Boolean).join(" · ") },
+          d.sunrise ? `soleil ${d.sunrise.slice(11)} – ${(d.sunset || "").slice(11)}` : "", road].filter(Boolean).join(" · ") },
         onClick: () => scrollTo(d.start * hw, true),
       },
         h("span", { class: "wx-day-name", text: k === today ? "Auj." : dayLabel(ms) }),
@@ -681,7 +751,7 @@ export function createWeatherView(ctx, state) {
     c.strokeStyle = "rgba(255, 255, 255, .07)";
     c.lineWidth = 1;
     c.beginPath();
-    for (const t of L.ticks) { const y = Math.round(g.y(t, L)) + 0.5; c.moveTo(0, y); c.lineTo(vw, y); }
+    for (const t of L.grid ?? L.ticks) { const y = Math.round(g.y(t, L)) + 0.5; c.moveTo(0, y); c.lineTo(vw, y); }
     c.stroke();
 
     // Séparateurs de jours
@@ -726,6 +796,17 @@ export function createWeatherView(ctx, state) {
 
     // Séries
     for (const s of ch.series) drawSeries(c, s, s.right ? ch.right : L, g, X);
+
+    // Heures signalées (verglas possible) : trait en haut du graphique
+    if (ch.flags) {
+      c.fillStyle = rgba(ch.flags.color, 0.85);
+      let from = -1;
+      for (let i = 0; i <= n; i++) {
+        const on = i < n && ch.flags.values[i];
+        if (on && from < 0) from = i;
+        if (!on && from >= 0) { c.fillRect(X(from - 0.5), 2, (i - from) * hw, 4); from = -1; }
+      }
+    }
 
     for (const l of ch.levels || []) {
       if (l.to < i0 - 24 || l.from > i1 + 24) continue;
@@ -858,7 +939,7 @@ export function createWeatherView(ctx, state) {
     const g = geometry(ch);
     const x = alignEnd ? w - 6 : 6;
     const align = alignEnd ? "right" : "left";
-    for (const t of r.ticks) text(c, r.label(t), x, g.y(t, r), { align, base: "middle" });
+    for (const t of r.ticks) text(c, r.label(t), x, g.y(t, r), { align, base: "middle", size: r.size ?? 10.5 });
     text(c, unit, x, g.bottom + 5, { size: 10, weight: 600, color: rgba(WHITE, 0.38), align });
   }
 
