@@ -1,6 +1,6 @@
 # Boostache
 
-Application de bureau Windows légère qui vit dans le **system tray**. Elle regroupe un chat LLM local (via Ollama), des terminaux intégrés, un éditeur de notes, un historique du presse-papiers, des captures d'écran annotables, un enregistreur du son du PC avec transcription en texte et compte rendu, une fiche complète de n'importe quel fichier ou dossier (avec les applications qui empêchent de le supprimer, un résumé et des questions à Ollama), la comparaison et la fusion de deux textes aidées par l'IA, une calculatrice Python, l'écran d'un smartphone Android branché (piloté à la souris et au clavier, copier-coller compris), WhatsApp Web et Gmail avec un assistant de réponse, un assistant qui répond aux questions sur vos e-mails et messages et annonce à voix haute les nouveaux, un planificateur de tâches, un nettoyage du PC à la manière de CCleaner (fichiers inutiles, navigateurs, registre, démarrage, désinstallation et mises à jour des programmes, espace disque, doublons), un moniteur de performances (processeur, mémoire, disques, réseau, cartes graphiques, applications) avec un test de débit Internet et un analyseur Wi-Fi, un gestionnaire de raccourcis clavier globaux et une section pour gérer Ollama (modèles, téléchargements, options), une recherche dans toutes les sections (Ctrl+K) et des rappels dits à voix haute — le tout dans une fenêtre sombre et moderne, toujours au premier plan.
+Application de bureau Windows légère qui vit dans le **system tray**. Elle regroupe un chat LLM local (via Ollama), des terminaux intégrés, un éditeur de notes, un historique du presse-papiers, des captures d'écran annotables, un enregistreur du son du PC avec transcription en texte et compte rendu, et de l'écran en vidéo, une fiche complète de n'importe quel fichier ou dossier (avec les applications qui empêchent de le supprimer, un résumé et des questions à Ollama), la comparaison et la fusion de deux textes aidées par l'IA, une calculatrice Python, l'écran d'un smartphone Android branché (piloté à la souris et au clavier, copier-coller compris), WhatsApp Web et Gmail avec un assistant de réponse, un assistant qui répond aux questions sur vos e-mails et messages et annonce à voix haute les nouveaux, un planificateur de tâches, un nettoyage du PC à la manière de CCleaner (fichiers inutiles, navigateurs, registre, démarrage, désinstallation et mises à jour des programmes, espace disque, doublons), un moniteur de performances (processeur, mémoire, disques, réseau, cartes graphiques, applications) avec un test de débit Internet et un analyseur Wi-Fi, un gestionnaire de raccourcis clavier globaux et une section pour gérer Ollama (modèles, téléchargements, options), une recherche dans toutes les sections (Ctrl+K) et des rappels dits à voix haute — le tout dans une fenêtre sombre et moderne, toujours au premier plan.
 
 L'interface est une page web (HTML/CSS/JS) affichée par WebView2 via [pywebview] ; toute la logique reste en Python.
 
@@ -95,6 +95,8 @@ L'interface est une page web (HTML/CSS/JS) affichée par WebView2 via [pywebview
 - Bouton **Recharger** (ou **Réessayer** si le site s'est arrêté)
 
 ### Enregistreur
+Deux onglets : **Audio** (le son du PC ou le micro, ci-dessous) et **Vidéo** (un écran ou une fenêtre).
+
 - Enregistre **le son qui sort du PC** (musique, vidéo, appel, réunion…) directement depuis la sortie audio : la qualité ne dépend pas d'un micro, et les bruits de la pièce ne sont pas captés
 - Sortie par défaut ou une sortie précise (casque, écran HDMI…) ; si la sortie change pendant l'enregistrement (casque branché), la capture reprend toute seule
 - **Source** : **Son du PC** (par défaut), **PC + micro** (votre voix mêlée au son du PC, pour garder les deux côtés d'un appel) ou **Micro** seul (votre voix, une réunion autour de vous…) ; la sortie et le micro se choisissent dans le menu à côté (par défaut ceux de Windows)
@@ -108,6 +110,14 @@ L'interface est une page web (HTML/CSS/JS) affichée par WebView2 via [pywebview
   - Réglages (bouton **Texte** au-dessus de la liste) : modèle **Rapide** (150 Mo), **Équilibré** (480 Mo, conseillé — environ 4 fois plus rapide que la durée de l'audio sur un processeur de bureau) ou **Précis** (1,6 Go, plus lent) ; langue parlée (détection automatique par défaut) ; transcription automatique de chaque nouvel enregistrement
   - Le modèle est téléchargé à la première transcription (connexion Internet requise une fois), dans le cache Hugging Face de l'utilisateur
 - **Compte rendu** (onglet de la fenêtre du texte, ou clic droit sur l'enregistrement) : Ollama tire de la transcription l'essentiel — **en bref**, **décisions**, **actions** (qui, quoi, pour quand), **points abordés** et **questions en suspens** ; une longue transcription est lue partie par partie. Copier, ajouter à une note, refaire ; rangé à côté de l'enregistrement (`nom.compte-rendu.md`, renommé et supprimé avec lui). Modèle choisi dans la section Ollama (sinon celui des documents, de l'assistant, puis des conversations)
+
+**Onglet Vidéo** :
+- **Capturer** un **écran** (au choix s'il y en a plusieurs ; capture par la carte graphique, fluide même en 4K) ou une **fenêtre** (suivie si elle bouge, même cachée derrière une autre ; une fenêtre réduite garde sa dernière image ; si elle est redimensionnée, l'image est réduite et entourée de noir)
+- **Son** : aucun, son du PC, PC + micro ou micro seul — la sortie et le micro choisis dans l'onglet Audio
+- **Image** : 720p, 1080p (par défaut), 1440p ou taille réelle (jamais agrandie) ; 15, 30 (par défaut) ou 60 images par seconde. Si l'ordinateur ne suit pas, des images sont sautées mais la durée reste juste
+- **Options** : pointeur de la souris dans la vidéo ; **Masquer Boostache** (écran) : les fenêtres de Boostache n'apparaissent pas dans la vidéo (vous les voyez toujours), on peut donc arrêter l'enregistrement depuis Boostache — pendant l'enregistrement, elles apparaissent en noir dans les autres captures (partage d'écran, Captures…)
+- Pause / reprise, chronomètre, jauges du son ; vidéo **MP4** (H.264 + AAC, lue partout) rangée dans `Vidéos\Boostache` (dossier modifiable), nommée d'après la date. Écrite au fil de l'eau : un arrêt brutal laisse une vidéo lisible (sans le son) ; si Boostache se ferme pendant l'enregistrement, le son est gardé à côté de la vidéo (WAV)
+- Liste des vidéos du dossier avec miniature, durée, taille et définition : regarder dans la fenêtre (double-clic, Entrée), ouvrir avec le lecteur de Windows, copier le fichier (Ctrl+C), afficher dans l'explorateur, renommer (F2), supprimer (corbeille)
 
 ### Assistant
 Un assistant pour Gmail et WhatsApp (les sites intégrés ci-dessus) :
@@ -280,7 +290,7 @@ Deux onglets : **Moniteur** et **Analyse du réseau**.
 - **Rechercher partout** (`Ctrl+K`, ou **Rechercher** en haut de la barre latérale) : conversations, notes, messages arrivés, transcriptions, presse-papiers, calculs, documents indexés (par les mots, sans appel à Ollama) et tâches, plus les sections et quelques actions (nouvelle conversation, nouvelle note, ouvrir un fichier dans une note, capture d'écran, nouveau rappel, comparer deux fichiers). Sans accents ni majuscules, tous les mots dans n'importe quel ordre ; extraits avec les mots trouvés ; ↑↓ puis Entrée ouvre le résultat dans sa section — le message de la conversation, le texte dans la note (sélectionné), la transcription, le calcul… — mots trouvés surlignés quelques secondes
 - **Écran partagé** : deux sections côte à côte (Conversations et Consoles, par exemple) — bouton en haut de la barre latérale ou `Ctrl+Shift+S`. La barre latérale ouvre les sections dans le volet actif (souligné en haut) ; `Ctrl+clic` ou clic du milieu sur une section l'ouvre dans l'autre volet ; clic droit : « Ouvrir à gauche / à droite », ou glisser la section vers une moitié de l'écran. Séparateur redimensionnable (double-clic : parts égales ; clic droit : inverser, fermer un volet), `F6` pour passer d'un volet à l'autre ; la disposition est retrouvée au démarrage
 - Fermer (✕) ou réduire la fenêtre la range dans le tray ; `Ctrl+Shift+D` la rappelle
-- Clic droit sur l'icône du tray : Ouvrir, **Garder au premier plan : _titre_** (garde au premier plan, ou libère, la fenêtre active juste avant le clic sur l'icône, Boostache compris ; cochée si elle l'est déjà), **Capture d'écran** (comme Impr. écran), **Démarrer / Arrêter l'enregistrement** (avec les derniers réglages de l'Enregistreur ; une notification confirme le démarrage si la fenêtre est masquée), Recharger, Quitter
+- Clic droit sur l'icône du tray : Ouvrir, **Garder au premier plan : _titre_** (garde au premier plan, ou libère, la fenêtre active juste avant le clic sur l'icône, Boostache compris ; cochée si elle l'est déjà), **Capture d'écran** (comme Impr. écran), **Démarrer / Arrêter l'enregistrement** (avec les derniers réglages de l'Enregistreur ; une notification confirme le démarrage si la fenêtre est masquée), **Démarrer / Arrêter l'enregistrement vidéo** (l'écran, le son et l'image choisis en dernier dans l'onglet Vidéo), Recharger, Quitter
 - **Envoyer vers une conversation ou une note** (capture, texte d'un enregistrement) : un menu propose « Nouvelle conversation » / « Nouvelle note », présélectionnée (Entrée), puis les conversations ou notes existantes ; une conversation ou une note vide est réutilisée plutôt que d'en ouvrir une autre, et le texte envoyé à une note s'ajoute à sa fin
 - Bouton **épingle** (bas de la barre latérale) : garder n'importe quelle fenêtre ouverte au premier plan, Boostache compris — chaque fenêtre avec l'icône de son application, une miniature et son titre complet ; un curseur règle sa transparence (20 à 100 %, double-clic pour la rendre opaque ; celle de Boostache est mémorisée) ; filtre au clavier et « Tout libérer »
 
@@ -406,6 +416,7 @@ boostache/
 ├── notes.py              # Notes
 ├── captures.py           # Captures : zone de l'écran (Win+Maj+S), onglets, export
 ├── recorder.py           # Enregistreur : son du PC (+ micro) ou micro seul, WAV, conversion MP3/M4A, texte en direct, fichiers
+├── screenrec.py          # Enregistreur, onglet Vidéo : écran (ddagrab) ou fenêtre (PrintWindow), H.264, son ajouté, fichiers
 ├── wasapi.py             # Audio Windows (WASAPI) : périphériques, capture loopback et micro, lecture, volume des applications
 ├── speech.py             # Lecture à voix haute : edge-tts, Piper ou SAPI, phrase par phrase, lecteur
 ├── ducking.py            # Son des autres applications baissé (ou lecteurs en pause) pendant les annonces
@@ -452,6 +463,7 @@ Les données sont stockées dans `%LOCALAPPDATA%\Boostache\Boostache` (bouton **
 | `comtypes` | API audio de Windows (WASAPI) pour l'enregistreur et la lecture ; voix SAPI |
 | `numpy` | Mixage et niveaux de l'enregistreur ; vecteurs des documents |
 | `faster-whisper` | Transcription des enregistrements en texte (Whisper, local) |
+| `av` | Vidéos de l'Enregistreur : capture de l'écran, encodage H.264 et AAC (PyAV, ffmpeg inclus) ; lecture des enregistrements à transcrire |
 | `truststore` | Connexions HTTPS (modèles Whisper, voix naturelles) avec les certificats de Windows |
 | `pypdf` | Texte des PDF (section Documents) ; `pymupdf`, s'il est installé, est préféré (plus rapide) |
 | `openpyxl` | Texte des classeurs Excel (section Documents) |

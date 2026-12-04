@@ -44,6 +44,7 @@ from rag import RagService
 from weather import WeatherService
 from recorder import WINDOW_MINUTES, FORMATS as AUDIO_FORMATS, SOURCES as AUDIO_SOURCES, RecorderService
 from reminders import ReminderService
+from screenrec import AUDIO_CHOICES as VIDEO_AUDIO, FPS_CHOICES, SIZE_CHOICES, TARGETS as VIDEO_TARGETS, VideoService
 from search import SearchService
 import speech
 from transcriber import LANGUAGES, MODELS
@@ -58,6 +59,7 @@ from winutil import (MIN_OPACITY, ForegroundTracker, PrintScreenHook, active_win
 WEB_DIR = Path(__file__).resolve().parent / "web"
 VIRTUAL_HOST = "boostache.example"
 AUDIO_HOST = "recordings.boostache.example"     # dossier des enregistrements (lecture dans la page)
+VIDEO_HOST = "videos.boostache.example"         # dossier des vidéos (onglet Vidéo de l'Enregistreur)
 MIN_SIZE = (760, 520)
 TITLEBAR_RGB = (20, 20, 20)
 PREVIEW_LEN = 2000
@@ -174,6 +176,7 @@ class BoostacheApp:
         self.notes = NotesService()
         self.captures = CapturesService(self.bridge, self.snipper, show_window=self.show)
         self.recorder = RecorderService(self.bridge, is_visible=self.is_visible)
+        self.video = VideoService(self.bridge, is_visible=self.is_visible)
         # Compte rendu d'un enregistrement transcrit (Ollama)
         self.minutes = MinutesService(self.bridge, self.chat, self.recorder)
         self.notifier = None     # notification Windows (titre, texte) : posée par le tray (main.py)
@@ -388,6 +391,22 @@ class BoostacheApp:
             kept = f" (seules les {session['window']} dernières minutes sont gardées)" if window else ""
             self._notify("Enregistreur", f"{what} de « {device} » en cours{kept}.")
 
+    def toggle_video_recording(self):
+        """Arrête la vidéo en cours, ou en démarre une : l'écran et le son choisis en
+        dernier dans l'onglet Vidéo (une fenêtre se choisit dans l'Enregistreur)."""
+        vid = self.video
+        if vid.stop():
+            return
+        res = vid.start("screen", settings.get("video_screen") or 0, 0, vid.settings_audio(),
+                        settings.get("audio_device") or "", settings.get("audio_mic_device") or "",
+                        settings.get("video_fps"), settings.get("video_size"),
+                        bool(settings.get("video_cursor")), bool(settings.get("video_hide_app")))
+        session = res.get("session")
+        if not session:
+            self._notify("Enregistreur", res.get("error") or "Enregistrement vidéo impossible.")
+        elif not self._visible:
+            self._notify("Enregistreur", f"Enregistrement vidéo de « {session['title']} » en cours.")
+
     def gmail_digest(self, scope: str):
         """Menu du tray : section Gmail affichée, résumé des e-mails non lus ou du
         jour lancé par son assistant (dans la conversation, avec son modèle)."""
@@ -406,6 +425,13 @@ class BoostacheApp:
             self.recorder.playback_host = AUDIO_HOST
         except Exception as e:
             logger.log(f"Enregistreur : lecture dans la fenêtre indisponible ({e})")
+        try:
+            from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
+            core.SetVirtualHostNameToFolderMapping(
+                VIDEO_HOST, str(self.video.served_folder()), CoreWebView2HostResourceAccessKind.Allow)
+            self.video.playback_host = VIDEO_HOST
+        except Exception as e:
+            logger.log(f"Vidéo : lecture dans la fenêtre indisponible ({e})")
 
     def _on_before_show(self, window):
         # Thread de l'interface : on peut lire le handle natif sans risque
@@ -632,6 +658,7 @@ class BoostacheApp:
             self._shut_down = True
             self._save_size()
             self.recorder.shutdown()
+            self.video.shutdown()
             try:
                 tts.shutdown()
             except Exception:
@@ -675,7 +702,9 @@ class BoostacheApp:
                 "mail_list", "mail_list_width", "gmail_auto_summary", "files_model", "files_auto_summary",
                 "calc_model", "recorder_model", "compare_model", "compare_auto_explain",
                 "weather_span", "phone_screen_off", "phone_keep_awake", "phone_keep_connected",
-                "cleaner_model", "cleaner_tab", "perf_card", "perf_tab")},
+                "cleaner_model", "cleaner_tab", "perf_card", "perf_tab", "recorder_tab",
+                "video_target", "video_screen", "video_audio", "video_fps", "video_size",
+                "video_cursor", "video_hide_app")},
             "data_dir":  str(DATA_DIR),
             "chat":      self.chat.snapshot() if self.chat else
                          {"available": False, "reason": NO_OLLAMA_LIB},
@@ -683,6 +712,7 @@ class BoostacheApp:
             "notes":     self.notes.snapshot(),
             "captures":  self.captures.snapshot(),
             "recorder":  self.recorder.snapshot(),
+            "video":     self.video.snapshot(),
             "assistant": self.assistant.snapshot(),
             "rag":       self.rag.snapshot(),
             "files":     self.files.snapshot(),
@@ -789,6 +819,19 @@ class BoostacheApp:
                 return settings.get(key)
             settings.set(key, value)
             self.recorder.window_resize(value)
+        # Enregistreur, onglet Vidéo (choix gardés dès la sélection : repris par le menu du tray)
+        elif key == "recorder_tab":
+            if value not in ("audio", "video"):
+                return settings.get(key)
+            settings.set(key, value)
+        elif key in ("video_target", "video_audio", "video_fps", "video_size", "video_screen"):
+            allowed = {"video_target": VIDEO_TARGETS, "video_audio": VIDEO_AUDIO, "video_fps": FPS_CHOICES,
+                       "video_size": SIZE_CHOICES, "video_screen": range(16)}[key]
+            if value not in allowed or isinstance(value, bool):
+                return settings.get(key)
+            settings.set(key, value)
+        elif key in ("video_cursor", "video_hide_app"):
+            settings.set(key, bool(value))
         elif key in ("transcribe_model", "transcribe_language"):
             if value not in (MODELS if key == "transcribe_model" else LANGUAGES):
                 return settings.get(key)

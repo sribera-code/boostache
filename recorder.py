@@ -456,6 +456,10 @@ class RecorderService:
         """Enregistrement en cours (ou en train de démarrer)."""
         return self._session is not None
 
+    @property
+    def paused(self) -> bool:
+        return bool(self._session and self._session.paused)
+
     def folder(self) -> Path:
         path = Path(settings.get("audio_dir") or default_folder())
         path.mkdir(parents=True, exist_ok=True)
@@ -1006,17 +1010,23 @@ class RecorderService:
 
     def _link(self) -> bool:
         """(Ré)oriente la jonction vers le dossier des enregistrements."""
-        try:
-            if _is_junction(LINK):
-                os.rmdir(LINK)          # retire le lien seul, jamais le contenu
-            elif LINK.exists():
-                return False            # vrai dossier à ce nom : on n'y touche pas
-            import _winapi
-            _winapi.CreateJunction(str(self.folder()), str(LINK))
-            return True
-        except OSError as e:
-            logger.log(f"Enregistreur : jonction vers le dossier impossible ({e})")
-            return False
+        return link_folder(LINK, self.folder())
+
+
+def link_folder(link: Path, folder: Path) -> bool:
+    """(Ré)oriente la jonction `link` vers `folder` (lecture dans la page par un
+    hôte virtuel WebView2 fixe, voir l'en-tête). Faux si c'est impossible."""
+    try:
+        if _is_junction(link):
+            os.rmdir(link)          # retire le lien seul, jamais le contenu
+        elif link.exists():
+            return False            # vrai dossier à ce nom : on n'y touche pas
+        import _winapi
+        _winapi.CreateJunction(str(folder), str(link))
+        return True
+    except OSError as e:
+        logger.log(f"Jonction vers « {folder} » impossible ({e})")
+        return False
 
 
 def _job_state(job) -> dict | None:

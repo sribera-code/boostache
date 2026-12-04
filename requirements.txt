@@ -12,6 +12,7 @@ comtypes>=1.2
 psutil>=5.9
 numpy>=1.24
 faster-whisper>=1.1
+av>=14
 truststore>=0.9
 pypdf>=4.0
 openpyxl>=3.1

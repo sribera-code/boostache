@@ -126,6 +126,15 @@ _DEFAULTS = {
     "audio_transcribe":     False,         # transcription automatique après chaque enregistrement
     "audio_window":         False,         # seulement les dernières minutes (son en mémoire, texte en direct)
     "audio_window_minutes": 30,            # leur durée (recorder.WINDOW_MINUTES)
+    "recorder_tab":         "audio",       # Enregistreur : onglet affiché (audio|video)
+    "video_dir":            "",            # vidéos ("" : Vidéos\Boostache)
+    "video_target":         "screen",      # "screen" (un écran) | "window" (une fenêtre)
+    "video_screen":         0,             # écran enregistré (n° de sortie DXGI, comme ddagrab)
+    "video_audio":          "output",      # son de la vidéo : "none" | "output" | "both" | "mic"
+    "video_fps":            30,            # images par seconde (screenrec.FPS_CHOICES)
+    "video_size":           1080,          # hauteur maximale (screenrec.SIZE_CHOICES, 0 : taille réelle)
+    "video_cursor":         True,          # pointeur de la souris dans la vidéo
+    "video_hide_app":       True,          # fenêtres de Boostache absentes de la vidéo d'un écran
     "transcribe_model":     "small",       # modèle Whisper : "base" | "small" | "large-v3-turbo"
     "transcribe_language":  "",            # "" : détection automatique
     "assistant_announce":   False,         # assistant : nouveaux messages annoncés à voix haute

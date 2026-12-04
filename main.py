@@ -71,7 +71,7 @@ class TrayApp:
         self._badge_lock = threading.Lock()
 
     def _build_tray(self):
-        recorder = self.app.recorder
+        recorder, video = self.app.recorder, self.app.video
         menu = pystray.Menu(
             pystray.MenuItem("Ouvrir", self._on_open, default=True),
             pystray.Menu.SEPARATOR,
@@ -82,6 +82,8 @@ class TrayApp:
             pystray.MenuItem("Capture d'écran", self._on_capture),
             pystray.MenuItem(self._recording_label, self._on_toggle_recording,
                              enabled=lambda item: recorder.available),
+            pystray.MenuItem(self._video_label, self._on_toggle_video,
+                             enabled=lambda item: video.available),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(lambda item: self._digest_label("unread"), lambda: self._on_digest("unread"),
                              enabled=lambda item: self._digest_enabled("unread")),
@@ -98,12 +100,16 @@ class TrayApp:
         self._tray = TrayIcon("Boostache", base, "Boostache", menu)
         self._tray.on_menu = self._before_menu
         recorder.on_state = self._on_recording_state
+        video.on_state = self._on_recording_state
         tts.subscribe(self._on_tts)
 
     # Pastille d'activité, sur l'icône du tray et le bouton de la barre des tâches :
     # l'enregistrement passe avant la lecture d'une annonce
-    def _on_recording_state(self, recording: bool, paused: bool):
-        self._recording = "paused" if paused else "rec" if recording else None
+    def _on_recording_state(self, *_):
+        # Son ou vidéo : pastille « enregistrement » tant que l'un des deux tourne, « pause » s'ils y sont tous
+        active = [s for s in (self.app.recorder, self.app.video) if s.recording]
+        paused = bool(active) and all(s.paused for s in active)
+        self._recording = "paused" if paused else "rec" if active else None
         self._update_badge()
 
     def _on_tts(self, state: dict):
@@ -145,6 +151,12 @@ class TrayApp:
             label = "Démarrer l'enregistrement"
         return f"{label} : {recorder.describe()}"
 
+    def _video_label(self, item) -> str:
+        video = self.app.video
+        if video.recording:
+            return "Arrêter l'enregistrement vidéo"
+        return f"Démarrer l'enregistrement vidéo : {video.describe()}"
+
     # Résumer les e-mails de Gmail (liste affichée dans Gmail) : nombre connu dès
     # qu'une liste a été relevée ; grisé sans e-mail ou pendant un résumé
     def _digest_label(self, scope: str) -> str:
@@ -182,6 +194,9 @@ class TrayApp:
 
     def _on_toggle_recording(self, icon=None, item=None):
         threading.Thread(target=self.app.toggle_recording, daemon=True).start()
+
+    def _on_toggle_video(self, icon=None, item=None):
+        threading.Thread(target=self.app.toggle_video_recording, daemon=True).start()
 
     def _on_digest(self, scope: str):
         threading.Thread(target=self.app.gmail_digest, args=(scope,), daemon=True).start()

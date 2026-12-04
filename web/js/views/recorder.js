@@ -2,7 +2,9 @@
 // ou le micro seul, en fichier audio ou en texte transcrit en direct ; liste,
 // lecture et transcription en texte des enregistrements du dossier choisi ;
 // ou seulement les dernières minutes (en mémoire, texte en direct), gardées à l'arrêt.
+// Onglet Vidéo (videorec.js) : un écran ou une fenêtre en MP4.
 import { h, plural, isTyping, formatShort, parseDate } from "../dom.js";
+import { createVideoPanel } from "./videorec.js";
 import { ico, iconButton, openMenu, openMenuBelow, openModal, toast } from "../ui.js";
 import { markFound } from "../palette.js";
 import { renderMarkdown } from "../markdown.js";
@@ -151,13 +153,48 @@ export function createRecorderView(ctx, state) {
     h("h3", { text: "Enregistreur indisponible" }),
     h("p", { text: `Le son du PC ne peut pas être capturé : ${init.reason || "erreur inconnue"}.` }));
 
-  const el = h("section", {},
-    h("header", { class: "view-head" },
-      h("span", { class: "view-title", text: "Enregistreur" }), count,
-      h("div", { class: "head-spacer" }),
-      h("button", { class: "btn ghost sm", type: "button", onClick: () => api.rec_reveal(null) },
-        ico("folder-open", 14), "Ouvrir le dossier")),
-    S.available ? body : unavailable);
+  // Onglets Audio (cette vue) et Vidéo (videorec.js)
+  const audioPane = h("div", { class: "rec-pane" }, S.available ? body : unavailable);
+  const audioActions = [h("button", { class: "btn ghost sm", type: "button", onClick: () => api.rec_reveal(null) },
+    ico("folder-open", 14), "Ouvrir le dossier")];
+  const video = createVideoPanel(ctx, state, { onSession: updateBadge });
+  const TABS = [["audio", "Audio", "audio-lines"], ["video", "Vidéo", "video"]];
+  let tab = ctx.store.settings.recorder_tab === "video" ? "video" : "audio";
+  let visible = false;
+  const tabs = h("div", { class: "segmented cl-tabs", role: "tablist" }, ...TABS.map(([id, label, icon]) => h("button", {
+    type: "button", role: "tab", dataset: { tab: id, tip: label }, "aria-label": label, onClick: () => showTab(id),
+  }, ico(icon, 14), h("span", { class: "cl-tab-label", text: label }))));
+  const headActions = h("div", { class: "cl-head-actions" });
+  const el = h("section", { class: "rec-view" },
+    h("header", { class: "view-head cl-head" },
+      h("span", { class: "view-title", text: "Enregistreur" }), tabs, count, video.count,
+      h("div", { class: "head-spacer" }), headActions),
+    audioPane, video.el);
+
+  function showTab(id, save = true) {
+    tab = id;
+    for (const b of tabs.children) {
+      b.classList.toggle("active", b.dataset.tab === id);
+      b.setAttribute("aria-selected", b.dataset.tab === id ? "true" : "false");
+    }
+    audioPane.hidden = count.hidden = id !== "audio";
+    video.el.hidden = video.count.hidden = id !== "video";
+    headActions.replaceChildren(...(id === "video" ? video.actions : audioActions));
+    if (visible) showCurrent();
+    if (save && ctx.store.settings.recorder_tab !== id) ctx.saveSetting("recorder_tab", id);
+  }
+
+  function showCurrent() {
+    if (tab === "video") { video.onShow(); return; }
+    if (!S.available) return;
+    loadDevices();
+    loadFiles();
+  }
+
+  /** Pastille de la barre latérale : un enregistrement (son ou vidéo) en cours. */
+  function updateBadge() {
+    ctx.setBadge("recorder", S.session || video.recording ? "dot" : 0, "rec");
+  }
 
   list.addEventListener("keydown", onKey);
   list.addEventListener("contextmenu", (ev) => {
@@ -206,7 +243,7 @@ export function createRecorderView(ctx, state) {
       }
       if (was) loadFiles();
     }
-    ctx.setBadge("recorder", session ? "dot" : 0, "rec");
+    updateBadge();
     renderDeck();
   }
 
@@ -947,19 +984,25 @@ export function createRecorderView(ctx, state) {
   renderSttBtn();
   renderList();
   // (la barre latérale est construite juste après les vues)
-  if (S.session) setTimeout(() => ctx.setBadge("recorder", "dot", "rec"));
+  if (S.session || video.recording) setTimeout(updateBadge);
+  showTab(tab, false);
 
   return {
     el,
     onShow() {
-      if (!S.available) return;
-      loadDevices();
-      loadFiles();
+      visible = true;
+      showCurrent();
     },
-    focus() { if (S.available && !(isTyping() && el.contains(document.activeElement))) list.focus(); },
+    onHide() { visible = false; },
+    focus() {
+      if (tab === "video") { video.focus(); return; }
+      if (S.available && !(isTyping() && el.contains(document.activeElement))) list.focus();
+    },
     /** Recherche (Ctrl+K) : le texte de l'enregistrement, mots trouvés surlignés. */
     async reveal(target, words) {
+      if (target?.tab === "video") { showTab("video"); return; }
       if (!S.available || !target?.name) return;
+      showTab("audio");
       if (!fileOf(target.name)) await loadFiles();
       await showTranscript(target.name);
       const viewer = document.querySelector(".modal .rec-transcript");

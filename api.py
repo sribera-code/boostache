@@ -338,6 +338,52 @@ class Api:
         return self._app.recorder.set_folder(path) if path else None
 
     # ─────────────────────────────────────────
+    #  Enregistreur, onglet Vidéo (écran ou fenêtre)
+    # ─────────────────────────────────────────
+    def vid_targets(self):
+        return self._app.video.targets()
+
+    def vid_start(self, options):
+        o = options if isinstance(options, dict) else {}
+        num = lambda key, default: o.get(key) if isinstance(o.get(key), int) else default
+        # Sortie et micro : ceux choisis dans l'onglet Audio
+        return self._app.video.start(str(o.get("target") or "screen"), num("screen", 0), num("hwnd", 0),
+                                     str(o.get("audio") or "none"), settings.get("audio_device") or "",
+                                     settings.get("audio_mic_device") or "", num("fps", 30), num("size", 1080),
+                                     bool(o.get("cursor", True)), bool(o.get("hide_app", True)))
+
+    def vid_pause(self, paused):
+        self._app.video.pause(bool(paused))
+
+    def vid_stop(self):
+        return self._app.video.stop()
+
+    def vid_files(self):
+        return self._app.video.files()
+
+    def vid_thumb(self, name):
+        return self._app.video.thumb(name)
+
+    def vid_rename(self, name, title):
+        return self._app.video.rename(name, str(title or ""))
+
+    def vid_delete(self, name):
+        return self._app.video.delete(name)
+
+    def vid_reveal(self, name=None):
+        self._app.video.reveal(name)
+
+    def vid_open(self, name):
+        return self._app.video.open_file(name)
+
+    def vid_copy_file(self, name):
+        return self._app.video.copy_file(name)
+
+    def vid_pick_folder(self):
+        path = self.pick_folder(str(self._app.video.folder()))
+        return self._app.video.set_folder(path) if path else None
+
+    # ─────────────────────────────────────────
     #  Assistant (questions sur Gmail et WhatsApp, annonce des nouveaux messages)
     # ─────────────────────────────────────────
     def assistant_ask(self, question):
