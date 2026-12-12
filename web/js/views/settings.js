@@ -48,6 +48,9 @@ export function createSettingsView(ctx, state) {
 
   // ── Lecture à voix haute ────────────────────
   const ENGINE_HINTS = {
+    gemini: "Voix de Google Gemini, les plus expressives. Le texte lu est envoyé à Google avec votre clé d'API ; "
+      + "Google limite le nombre de requêtes, le texte part donc par longs morceaux. "
+      + "Sans réponse (quota atteint, pas de connexion), la voix naturelle prend le relais.",
     edge: "Voix neuronales de Microsoft, les plus naturelles (celles de « Lire à voix haute » d'Edge). "
       + "Le texte lu est envoyé à Microsoft : il faut une connexion. Sans réponse, la voix hors ligne prend le relais.",
     piper: "Voix neuronale Piper, calculée sur ce PC : rien ne sort. Un peu plus plate.",
@@ -59,6 +62,16 @@ export function createSettingsView(ctx, state) {
   const engineHint = h("div", { class: "hint-text" });
   const voiceBtn = h("button", { class: "btn sm voice-btn", type: "button", onClick: (ev) => voiceMenu(ev.currentTarget) });
   const previewBtn = h("button", { class: "btn sm", type: "button", onClick: preview });
+  // Clé d'API Gemini : vérifiée puis gardée chiffrée par Boostache, jamais réaffichée
+  const keyInput = h("input", { class: "field gemini-key", type: "password", autocomplete: "off", spellcheck: "false" });
+  const keySave = h("button", { class: "btn sm", type: "button", text: "Enregistrer", onClick: () => saveKey(keyInput.value.trim()) });
+  const keyClear = h("button", { class: "btn ghost sm", type: "button", text: "Effacer", onClick: () => saveKey("") });
+  keyInput.addEventListener("keydown", (ev) => { if (ev.key === "Enter") saveKey(keyInput.value.trim()); });
+  const keyRow = h("div", { class: "row", style: { marginTop: "16px" } },
+    h("div", {}, h("div", { class: "muted", text: "Clé d'API Gemini" }),
+      h("a", { class: "hint-text", href: "#", text: "Obtenir une clé (Google AI Studio)",
+        onClick: (ev) => { ev.preventDefault(); api.open_url("https://aistudio.google.com/apikey"); } })),
+    h("div", { class: "tts-voice" }, keyInput, keySave, keyClear));
   const speedSeg = h("div", { class: "segmented" });
   // Son des autres applications pendant une annonce de l'assistant
   const duckSeg = h("div", { class: "segmented" });
@@ -88,6 +101,9 @@ export function createSettingsView(ctx, state) {
       onClick: async () => { await ctx.saveSetting("tts_engine", e.id); renderTts(); },
     })));
     engineHint.textContent = ENGINE_HINTS[engine] || "";
+    keyRow.hidden = engine !== "gemini";
+    keyInput.placeholder = tts.gemini_key ? "Clé enregistrée : collez-en une autre pour la changer" : "Collez votre clé (AIza…)";
+    keyClear.hidden = !tts.gemini_key;
     const voice = currentVoice();
     voiceBtn.replaceChildren(h("span", { text: voice ? voice.label : tts.loaded ? "Aucune voix" : "…" }),
       voice?.hint ? h("span", { class: "muted", text: voice.hint }) : null, ico("chevron-down", 13));
@@ -119,6 +135,18 @@ export function createSettingsView(ctx, state) {
     if (store.tts.speaking && store.tts.source === PREVIEW) { api.tts_stop(); return; }
     const voice = currentVoice();
     if (voice) api.tts_preview(engineOf(), voice.id);
+  }
+
+  async function saveKey(value) {
+    if (!value && !tts.gemini_key) return;
+    keySave.disabled = keyClear.disabled = true;
+    const res = await api.tts_gemini_key(value);
+    keySave.disabled = keyClear.disabled = false;
+    if (!res?.ok) { toast(`Clé Gemini : ${res?.error || "enregistrement impossible"}.`, "error"); return; }
+    keyInput.value = "";
+    tts.gemini_key = !!res.set;
+    toast(value ? "Clé Gemini vérifiée et enregistrée" : "Clé Gemini effacée");
+    renderTts();
   }
 
   async function loadVoices() {
@@ -186,7 +214,7 @@ export function createSettingsView(ctx, state) {
         shellSeg),
       card("volume-2", "Lecture à voix haute",
         "Voix des boutons Lire : conversations, notes, consoles, presse-papiers, transcriptions, assistant.",
-        engineSeg, engineHint,
+        engineSeg, engineHint, keyRow,
         h("div", { class: "row", style: { marginTop: "16px" } },
           h("span", { class: "muted", text: "Voix" }),
           h("div", { class: "tts-voice" }, voiceBtn, previewBtn)),

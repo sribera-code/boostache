@@ -251,11 +251,12 @@ Deux onglets : **Moniteur** et **Analyse du réseau**.
   - Interrupteur **Lecture auto** : chaque réponse est lue à voix haute au fur et à mesure qu'elle s'écrit (propositions et brouillon amélioré : dès qu'ils arrivent) ; réglé séparément pour chaque section, activé pendant une réponse il la lit aussitôt
   - Bouton **Lire** : toutes les réponses, ou toute la conversation avec les demandes (« Demande : … Réponse : … ») — clic droit pour choisir, commun à toutes les sections ; une réponse en cours est suivie jusqu'au bout. Pendant une lecture de la conversation (une réponse, la lecture auto), il l'arrête
 - **Lecture au fil de l'eau** : une réponse en cours de génération (conversation, assistant, documents, question et résumé des e-mails) se lit dès ses premières phrases, sans attendre la fin — la lecture suit le texte qui arrive (« En attente de la suite… » dans le lecteur quand elle l'a rattrapé)
-- Trois voix au choix dans les **Paramètres** (même choix que le projet audio-report) :
+- Quatre voix au choix dans les **Paramètres** :
+  - **Gemini** : voix de Google Gemini (30 voix, Kore par défaut), les plus expressives — il faut une **clé d'API** ([Google AI Studio](https://aistudio.google.com/apikey)), collée dans les Paramètres : vérifiée auprès de Google puis gardée **chiffrée** pour le compte Windows (DPAPI), jamais réaffichée (à défaut, variable d'environnement `GEMINI_API_KEY`). Le texte lu est **envoyé à Google**. Google limitant le nombre de requêtes, le texte part par longs morceaux (un court d'abord, pour démarrer vite) ; changer de vitesse ne refait pas de requête (son accéléré sans changer la hauteur). Modèle de synthèse le plus récent offert à la clé, choisi tout seul
   - **Voix naturelle** (par défaut) : voix neuronales de Microsoft, celles de « Lire à voix haute » d'Edge, via [edge-tts] — gratuites, sans clé, très expressives (13 voix françaises : France, Québec, Belgique, Suisse ; Sylvie par défaut). Le texte lu est **envoyé à Microsoft** : il faut une connexion
   - **Hors ligne** : voix neuronale [Piper], calculée sur le PC (siwis par défaut ; autres voix avec `python -m piper.download_voices fr_FR-tom-medium`, rangées dans `%USERPROFILE%\.local\share\piper\voices`)
   - **Windows** : voix SAPI installées (Hortense…), toujours disponibles
-- Une voix qui ne répond pas (connexion coupée, voix absente) passe la main à la suivante — voix naturelle → hors ligne → Windows, jamais dans l'autre sens — avec une notification ; la voix naturelle n'est pas retentée pendant une minute
+- Une voix qui ne répond pas (connexion coupée, voix absente) passe la main à la suivante — Gemini → voix naturelle → hors ligne → Windows, jamais dans l'autre sens — avec une notification (clé absente ou refusée, quota atteint, pas de connexion) ; Gemini et la voix naturelle ne sont pas retentées pendant une minute
 - Démarrage rapide même sur un long texte : découpé en phrases, la suivante est préparée pendant que la précédente est lue ; liens réduits au nom du site, émojis et séparateurs ignorés, courte pause entre les paragraphes
 - **Lecteur** dans la barre latérale pendant la lecture : voix et position (phrase 3/12, phrase en cours au survol), pause / reprise, phrase précédente (ou début de la phrase en cours) et suivante, arrêt, vitesse de 0,75× à 2× (changée en cours de lecture) et **volume** (curseur ou molette, bouton du haut-parleur pour couper ; appliqué tout de suite, sans toucher au volume de Windows ni à celui des autres applications) — aussi dans les **Paramètres**
 - Bouton **Écouter** pour essayer une voix avant de la choisir
@@ -418,7 +419,7 @@ boostache/
 ├── recorder.py           # Enregistreur : son du PC (+ micro) ou micro seul, WAV, conversion MP3/M4A, texte en direct, fichiers
 ├── screenrec.py          # Enregistreur, onglet Vidéo : écran (ddagrab) ou fenêtre (PrintWindow), H.264, son ajouté, fichiers
 ├── wasapi.py             # Audio Windows (WASAPI) : périphériques, capture loopback et micro, lecture, volume des applications
-├── speech.py             # Lecture à voix haute : edge-tts, Piper ou SAPI, phrase par phrase, lecteur
+├── speech.py             # Lecture à voix haute : Gemini, edge-tts, Piper ou SAPI, phrase par phrase, lecteur
 ├── ducking.py            # Son des autres applications baissé (ou lecteurs en pause) pendant les annonces
 ├── transcriber.py        # Transcription en texte (Whisper via faster-whisper), file d'attente, en direct
 ├── webpane.py           # Sites intégrés : contrôle WebView2 posé sur la fenêtre, assistant de réponse

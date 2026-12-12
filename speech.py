@@ -1,8 +1,10 @@
 """
 speech.py – Lecture à voix haute.
 
-Trois moteurs, du plus naturel au plus simple (même choix que le projet
-audio-report) :
+Quatre moteurs, du plus naturel au plus simple :
+  - gemini : voix de Google Gemini (API, clé personnelle dans les Paramètres),
+            les plus expressives. Le texte part chez Google ; quota de
+            requêtes limité : les phrases sont regroupées en longs morceaux ;
   - edge  : voix neuronales de Microsoft, celles de « Lire à voix haute »
             d'Edge (edge-tts, gratuit, sans clé). Le texte part chez
             Microsoft : il faut internet ;
@@ -10,7 +12,7 @@ audio-report) :
             ~/.local/share/piper/voices (python -m piper.download_voices …) ;
   - sapi  : voix de Windows (SAPI 5), toujours là.
 Un moteur qui ne répond pas (réseau coupé, voix absente) cède la place au
-suivant de la liste ; on ne remonte jamais vers edge, qui envoie le texte.
+suivant de la liste ; on ne remonte jamais vers gemini ou edge, qui envoient le texte.
 
 Le texte est découpé en phrases. Chacune est synthétisée en PCM 16 bits mono
 pendant que la précédente est jouée (la lecture démarre vite, sans trou), puis
@@ -33,6 +35,7 @@ Usage :
 """
 
 import asyncio
+import base64
 import io
 import locale
 import math
@@ -41,11 +44,27 @@ import ssl
 import threading
 import time
 from collections import OrderedDict, namedtuple
+from fractions import Fraction
 from pathlib import Path
 
-ENGINES = ("edge", "piper", "sapi")          # aussi l'ordre de repli
-ENGINE_LABELS = {"edge": "Voix naturelle", "piper": "Hors ligne", "sapi": "Windows"}
-VOICE_NAMES = {"edge": "voix naturelle", "piper": "voix hors ligne", "sapi": "voix de Windows"}
+ENGINES = ("gemini", "edge", "piper", "sapi")          # aussi l'ordre de repli
+ENGINE_LABELS = {"gemini": "Gemini", "edge": "Voix naturelle", "piper": "Hors ligne", "sapi": "Windows"}
+VOICE_NAMES = {"gemini": "voix Gemini", "edge": "voix naturelle", "piper": "voix hors ligne",
+               "sapi": "voix de Windows"}
+
+# Voix de Gemini (toutes parlent français, la langue suit le texte) : id, style, genre
+GEMINI_VOICES = (
+    ("Kore", "ferme", "F"), ("Aoede", "légère", "F"), ("Leda", "jeune", "F"), ("Zephyr", "claire", "F"),
+    ("Callirrhoe", "détendue", "F"), ("Autonoe", "vive", "F"), ("Despina", "douce", "F"),
+    ("Erinome", "nette", "F"), ("Laomedeia", "enjouée", "F"), ("Achernar", "feutrée", "F"),
+    ("Gacrux", "mûre", "F"), ("Pulcherrima", "assurée", "F"), ("Vindemiatrix", "délicate", "F"),
+    ("Sulafat", "chaleureuse", "F"),
+    ("Charon", "posé", "M"), ("Puck", "enjoué", "M"), ("Fenrir", "animé", "M"), ("Orus", "ferme", "M"),
+    ("Enceladus", "soufflé", "M"), ("Iapetus", "clair", "M"), ("Umbriel", "détendu", "M"),
+    ("Algieba", "doux", "M"), ("Algenib", "grave", "M"), ("Rasalgethi", "informatif", "M"),
+    ("Alnilam", "ferme", "M"), ("Schedar", "égal", "M"), ("Achird", "amical", "M"),
+    ("Zubenelgenubi", "décontracté", "M"), ("Sadachbia", "vif", "M"), ("Sadaltager", "savant", "M"),
+)
 
 # Voix françaises d'edge-tts (python -m edge_tts --list-voices) : id, nom, région, genre
 EDGE_VOICES = (
@@ -63,7 +82,7 @@ EDGE_VOICES = (
     ("fr-CH-ArianeNeural", "Ariane", "Suisse", "F"),
     ("fr-CH-FabriceNeural", "Fabrice", "Suisse", "M"),
 )
-DEFAULT_VOICES = {"edge": "fr-CA-SylvieNeural", "piper": "fr_FR-siwis-medium", "sapi": ""}
+DEFAULT_VOICES = {"gemini": "Kore", "edge": "fr-CA-SylvieNeural", "piper": "fr_FR-siwis-medium", "sapi": ""}
 SPEEDS = (0.75, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0)
 MIN_SPEED, MAX_SPEED = 0.5, 2.0
 # Volume en % (curseur) ; amplitude = (%/100)² : la moitié du curseur sonne comme la moitié du volume
@@ -80,7 +99,14 @@ MAX_CHUNK = 280                   # au-delà, coupée aux virgules (ou aux espac
 LINE_PAUSE = 0.15                 # silence après une ligne (s)
 PARAGRAPH_PAUSE = 0.45            # … après un paragraphe
 RESTART_AFTER = 2.5               # « précédent » au-delà : reprend la phrase en cours
-EDGE_RETRY_AFTER = 60             # edge en panne : pas retenté avant (s)
+EDGE_RETRY_AFTER = 60             # edge ou gemini en panne : pas retenté avant (s)
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
+GEMINI_MODEL = "gemini-2.5-flash-preview-tts"   # si la liste des modèles ne répond pas
+GEMINI_RATE = 24000               # PCM 16 bits mono 24 kHz
+GEMINI_FIRST = 250                # gemini : premier morceau court (la lecture démarre vite)…
+GEMINI_CHUNK = 1500               # … les suivants regroupés : moins de requêtes (quota), intonation suivie
+GEMINI_AHEAD = 1                  # … synthétisés d'avance : la suite reçue entre-temps grossit le morceau d'après
+GEMINI_CACHE = 24 << 20           # audio Gemini brut (changer de vitesse ne refait pas de requête)
 CACHE_BYTES = 48 << 20            # audio déjà synthétisé (relecture, retour en arrière)
 PIPER_IDLE = 600                  # voix Piper libérée après 10 min sans lecture
 STREAM_TIMEOUT = 180              # texte au fil de l'eau : plus rien reçu depuis (s), il est fini
@@ -175,6 +201,21 @@ def split_text(text: str) -> list[tuple[str, float]]:
     if chunks:
         chunks[-1] = (chunks[-1][0], 0.0)
     return chunks
+
+
+def merge_chunks(out: list, new, frozen: int = 0, first: int = GEMINI_FIRST,
+                 size: int = GEMINI_CHUNK) -> list:
+    """Ajoute les morceaux new à out en les regroupant (gemini : une requête par
+    morceau) : le dernier morceau de out grossit s'il est d'index ≥ frozen (pas
+    encore synthétisé), jusqu'à first caractères pour le premier, size ensuite."""
+    for text, pause in new:
+        k = len(out) - 1
+        if k >= frozen and len(out[k][0]) + 1 + len(text) <= (first if k == 0 else size):
+            sep = "\n\n" if out[k][1] >= PARAGRAPH_PAUSE else "\n" if out[k][1] else " "
+            out[k] = (out[k][0] + sep + text, pause)
+        else:
+            out.append((text, pause))
+    return out
 
 
 class _Feed:
@@ -284,6 +325,158 @@ def synth_edge(text: str, voice: str, speed: float) -> Audio:
     return Audio(_decode_mp3(mp3), EDGE_RATE)
 
 
+class GeminiError(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(f"{code} {message}")
+        self.code = code
+
+
+_gemini = {"key": "", "model": "", "client": None, "cache": None}
+_gemini_lock = threading.Lock()
+
+
+def set_gemini_key(key: str):
+    key = (key or "").strip()
+    if key != _gemini["key"]:
+        _gemini.update(key=key, model="")
+
+
+def gemini_ready() -> bool:
+    return bool(_gemini["key"])
+
+
+def _gemini_request(method: str, path: str, key: str, **kw) -> dict:
+    """Appel à l'API Gemini ; certificats du magasin de Windows (proxy TLS)."""
+    import httpx
+    with _gemini_lock:
+        if _gemini["client"] is None:
+            try:
+                import truststore
+                verify = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            except Exception:
+                verify = True
+            _gemini["client"] = httpx.Client(base_url=GEMINI_URL, verify=verify,
+                                             timeout=httpx.Timeout(90, connect=8))
+        client = _gemini["client"]
+    r = client.request(method, path, headers={"x-goog-api-key": key}, **kw)
+    if r.status_code >= 400:
+        try:
+            message = r.json()["error"]["message"]
+        except Exception:
+            message = r.text[:200] or r.reason_phrase
+        raise GeminiError(r.status_code, message.strip().splitlines()[0] if message.strip() else "")
+    return r.json()
+
+
+def _gemini_rank(name: str):
+    m = re.search(r"gemini-(\d+)(?:\.(\d+))?", name)
+    version = (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+    # flash (rapide) plutôt que pro, la version la plus récente, stable plutôt que preview
+    return ("flash" in name and "lite" not in name, version, "preview" not in name, -len(name))
+
+
+def gemini_model(key: str) -> str:
+    """Meilleur modèle de synthèse vocale offert à cette clé (liste demandée une fois)."""
+    if _gemini["model"]:
+        return _gemini["model"]
+    try:
+        data = _gemini_request("GET", "/models", key, params={"pageSize": 1000})
+        names = [m["name"].removeprefix("models/") for m in data.get("models", [])
+                 if "tts" in m.get("name", "") and "generateContent" in m.get("supportedGenerationMethods", [])]
+    except GeminiError as e:
+        if e.code in (400, 401, 403):
+            raise                          # clé refusée
+        names = []
+    model = max(names, key=_gemini_rank) if names else GEMINI_MODEL
+    _gemini["model"] = model
+    return model
+
+
+def check_gemini_key(key: str) -> str:
+    """Vérifie une clé : « » si elle est acceptée, sinon la raison."""
+    try:
+        _gemini["model"] = ""
+        gemini_model(key.strip())
+        return ""
+    except GeminiError as e:
+        return "clé refusée par Google" if e.code in (400, 401, 403) else str(e)
+    except Exception as e:
+        return f"Google injoignable ({_short_error(e)})"
+
+
+def _gemini_speak(key: str, text: str, voice: str) -> Audio:
+    body = {"contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
+    for attempt in range(3):
+        try:
+            model = gemini_model(key)
+            data = _gemini_request("POST", f"/models/{model}:generateContent", key, json=body)
+        except GeminiError as e:
+            if e.code == 404 and attempt == 0:          # modèle retiré : liste redemandée
+                _gemini["model"] = ""
+                continue
+            if e.code >= 500 and attempt == 0:          # erreur passagère de Google
+                time.sleep(1)
+                continue
+            raise EngineUnavailable(_short_error(e)) from e
+        except Exception as e:
+            raise EngineUnavailable(_short_error(e)) from e
+        parts = (((data.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
+        audio = [p["inlineData"] for p in parts if "inlineData" in p]
+        if audio:
+            m = re.search(r"rate=(\d+)", audio[0].get("mimeType", ""))
+            return Audio(b"".join(base64.b64decode(a.get("data", "")) for a in audio),
+                         int(m.group(1)) if m else GEMINI_RATE)
+        if attempt == 0:
+            # Le modèle a répondu en texte au lieu de lire (texte pris pour une consigne)
+            body["contents"][0]["parts"][0]["text"] = f"Lis ce texte à voix haute, tel quel :\n{text}"
+            continue
+        break
+    return Audio(b"", GEMINI_RATE)
+
+
+def _tempo(pcm: bytes, rate: int, speed: float) -> bytes:
+    """Vitesse changée sans changer la hauteur de la voix (filtre atempo de ffmpeg)."""
+    if not pcm or abs(speed - 1) < 0.01:
+        return pcm
+    import av
+    import av.filter
+    import numpy as np
+    graph = av.filter.Graph()
+    src = graph.add_abuffer(format="s16", sample_rate=rate, layout="mono", time_base=Fraction(1, rate))
+    tempo = graph.add("atempo", f"{speed:.3f}")
+    sink = graph.add("abuffersink")
+    src.link_to(tempo)
+    tempo.link_to(sink)
+    graph.configure()
+    frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, np.int16).reshape(1, -1), format="s16", layout="mono")
+    frame.sample_rate, frame.pts, frame.time_base = rate, 0, Fraction(1, rate)
+    src.push(frame)
+    src.push(None)
+    out = []
+    while True:
+        try:
+            out.append(sink.pull().to_ndarray().tobytes())
+        except (av.error.BlockingIOError, av.error.EOFError):
+            break
+    return b"".join(out)
+
+
+def synth_gemini(text: str, voice: str, speed: float) -> Audio:
+    key = _gemini["key"]
+    if not key:
+        raise EngineUnavailable("clé API absente")
+    voice = voice or DEFAULT_VOICES["gemini"]
+    if _gemini["cache"] is None:
+        _gemini["cache"] = _AudioCache(GEMINI_CACHE)
+    audio = _gemini["cache"].get((voice, text))
+    if audio is None:
+        audio = _gemini_speak(key, text, voice)
+        _gemini["cache"].put((voice, text), audio)
+    return Audio(_tempo(audio.pcm, audio.rate, speed), audio.rate)
+
+
 _piper_lock = threading.Lock()
 _piper_loaded: dict = {}                       # une seule voix gardée en mémoire
 _piper_timer: threading.Timer | None = None
@@ -366,7 +559,7 @@ def synth_sapi(text: str, voice: str, speed: float) -> Audio:
         raise EngineUnavailable(_short_error(e)) from e
 
 
-SYNTH = {"edge": synth_edge, "piper": synth_piper, "sapi": synth_sapi}
+SYNTH = {"gemini": synth_gemini, "edge": synth_edge, "piper": synth_piper, "sapi": synth_sapi}
 
 
 # ─────────────────────────────────────────────
@@ -421,13 +614,16 @@ def list_voices() -> dict:
     """Moteurs et voix proposés dans les Paramètres."""
     edge = [{"id": v, "label": name, "hint": f"{region}, {'femme' if g == 'F' else 'homme'}"}
             for v, name, region, g in EDGE_VOICES]
+    gemini = [{"id": v, "label": v, "hint": f"{'femme' if g == 'F' else 'homme'}, {style}"}
+              for v, style, g in GEMINI_VOICES]
     voices = {
+        "gemini": gemini if _module_present("httpx") else [],
         "edge": edge if _module_present("edge_tts") else [],
         "piper": piper_voices() if _module_present("piper") else [],
         "sapi": sapi_voices(),
     }
     return {"engines": [{"id": e, "label": ENGINE_LABELS[e], "available": bool(voices[e])} for e in ENGINES],
-            "voices": voices, "speeds": list(SPEEDS)}
+            "voices": voices, "speeds": list(SPEEDS), "gemini_key": gemini_ready()}
 
 
 def warm_up(engine: str):
@@ -436,6 +632,8 @@ def warm_up(engine: str):
         if engine == "edge":
             import av, edge_tts  # noqa: F401
             _edge_setup()
+        elif engine == "gemini":
+            import av, av.filter, httpx  # noqa: F401
         elif engine == "piper":
             import piper  # noqa: F401
     except Exception:
@@ -443,6 +641,8 @@ def warm_up(engine: str):
 
 
 def voice_label(engine: str, voice: str) -> str:
+    if engine == "gemini":
+        return voice or DEFAULT_VOICES["gemini"]
     if engine == "edge":
         return next((name for v, name, *_ in EDGE_VOICES if v == voice), voice.split("-")[-1].removesuffix("Neural"))
     if engine == "piper":
@@ -508,6 +708,8 @@ class _Session:
         self.failed = ""
         self.waiting = True               # phrase courante pas encore prête
         self.ready: dict[int, tuple[Audio, str, str]] = {}
+        self.claimed = -1                 # dernier morceau confié au synthétiseur (les suivants peuvent grossir)
+        self.grouped = self.first_engine == "gemini"   # morceaux regroupés (merge_chunks)
         self.playing = ("", "")           # (moteur, voix) de la phrase jouée
         self.played = 0.0                 # secondes jouées de la phrase en cours
         self._threads = [threading.Thread(target=self._synth_loop, daemon=True, name="tts-synth"),
@@ -536,9 +738,11 @@ class _Session:
                         if self.stopped or self.over or self.failed:
                             return
                         # (fin du texte : on attend, un retour en arrière reste possible)
-                        end = min(self.index + AHEAD + 1, len(self.chunks))
+                        ahead = GEMINI_AHEAD if self.engines and self.engines[0] == "gemini" else AHEAD
+                        end = min(self.index + ahead + 1, len(self.chunks))
                         i = next((k for k in range(self.index, end) if k not in self.ready), None)
                         if i is not None:
+                            self.claimed = max(self.claimed, i)
                             break
                         self.cond.wait()
                     speed = self.speed
@@ -771,6 +975,9 @@ class TTSEngine:
             _piper_timer.cancel()
         feed = _Feed(prepare) if stream else None
         chunks = feed.take(text, final=False) if feed else split_text(prepare(text) if prepare else text)
+        engines = self._engines(engine or self.engine)
+        if engines[0] == "gemini":
+            chunks = merge_chunks([], chunks)
         if not chunks and not feed:
             if old:
                 self._emit()
@@ -780,7 +987,7 @@ class TTSEngine:
                 except Exception:
                     pass
             return
-        session = _Session(self, chunks, source, on_done, self._engines(engine or self.engine), voice, feed, duck)
+        session = _Session(self, chunks, source, on_done, engines, voice, feed, duck)
         with self._lock:
             self._session = session
         self._emit()
@@ -797,7 +1004,10 @@ class TTSEngine:
             if not session.open or session.stopped:
                 return False
             added = session.feed.take(text, final)
-            session.chunks.extend(added)
+            if session.grouped:
+                merge_chunks(session.chunks, added, frozen=session.claimed + 1)
+            else:
+                session.chunks.extend(added)
             session.fed_at = time.monotonic()
             if final:
                 session.open = False
@@ -899,7 +1109,7 @@ class TTSEngine:
     # ── Interne ────────────────────────────
     def _engines(self, first: str) -> list[str]:
         if first not in ENGINES:
-            first = ENGINES[0]
+            first = "edge"
         order = list(ENGINES[ENGINES.index(first):])
         now = time.monotonic()
         usable = [e for e in order if self._down.get(e, 0) <= now]
@@ -917,7 +1127,7 @@ class TTSEngine:
                 pass
 
     def _engine_failed(self, session: _Session, engine: str, error: str):
-        if engine == "edge":
+        if engine in ("edge", "gemini"):
             self._down[engine] = time.monotonic() + EDGE_RETRY_AFTER
         nxt = session.engines[0] if session.engines else None
         self._logger.log(f"Lecture : {VOICE_NAMES[engine]} indisponible ({error})"
@@ -929,6 +1139,12 @@ class TTSEngine:
                 # Microsoft refuse le client (edge-tts trop ancien) : la connexion n'y est pour rien
                 notice = ("Voix naturelle refusée par Microsoft (pip install -U edge-tts) : "
                           f"lecture avec la {VOICE_NAMES[nxt]}.")
+            elif engine == "gemini":
+                why = ("clé API absente (Paramètres)" if error.startswith("clé")
+                       else "quota de requêtes atteint" if error.startswith("429")
+                       else "clé API refusée" if error[:3] in ("400", "401", "403")
+                       else "injoignable (connexion ?)")
+                notice = f"Voix Gemini : {why}. Lecture avec la {VOICE_NAMES[nxt]}."
             elif engine == "edge":
                 notice = f"Voix naturelle injoignable (connexion ?) : lecture avec la {VOICE_NAMES[nxt]}."
             else:

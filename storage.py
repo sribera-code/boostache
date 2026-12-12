@@ -71,6 +71,52 @@ def write_json(path: Path, data) -> bool:
         return False
 
 
+def protect(text: str) -> str:
+    """Secret (clé d'API) chiffré pour l'utilisateur Windows courant (DPAPI), en
+    base64 : illisible copié sur un autre compte ou un autre PC."""
+    if not text:
+        return ""
+    import base64
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    raw = text.encode("utf-8")
+    src, out = Blob(len(raw), ctypes.cast(ctypes.c_char_p(raw), ctypes.POINTER(ctypes.c_char))), Blob()
+    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(out)):
+        return ""
+    try:
+        return base64.b64encode(ctypes.string_at(out.pbData, out.cbData)).decode("ascii")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def unprotect(data: str) -> str:
+    """Inverse de protect() ; « » si le secret est illisible."""
+    if not data:
+        return ""
+    import base64
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    try:
+        raw = base64.b64decode(data)
+    except Exception:
+        return ""
+    src, out = Blob(len(raw), ctypes.cast(ctypes.c_char_p(raw), ctypes.POINTER(ctypes.c_char))), Blob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(out)):
+        return ""
+    try:
+        return ctypes.string_at(out.pbData, out.cbData).decode("utf-8", "replace")
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
 # ─────────────────────────────────────────────
 #  Nettoyage du cache au démarrage
 # ─────────────────────────────────────────────
@@ -100,7 +146,9 @@ _DEFAULTS = {
     "tts_mode_answers":     "answers",     # bouton Lire des zones de saisie : "answers" (les réponses) | "all" (questions comprises)
     "tts_mode_console":     "last",        # "last" | "all"
     "tts_mode_note":        "all",         # "all" | "sel"
-    "tts_engine":           "edge",        # "edge" (voix naturelle, en ligne) | "piper" (hors ligne) | "sapi"
+    "tts_engine":           "edge",        # "gemini" (Google, clé API) | "edge" (voix naturelle, en ligne) | "piper" (hors ligne) | "sapi"
+    "tts_voice_gemini":     "Kore",
+    "gemini_api_key":       "",            # chiffrée (storage.protect) ; à défaut, variable GEMINI_API_KEY
     "tts_voice_edge":       "fr-CA-SylvieNeural",
     "tts_voice_piper":      "fr_FR-siwis-medium",
     "tts_voice_sapi":       "",            # "" : voix par défaut de Windows

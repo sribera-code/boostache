@@ -7,6 +7,7 @@ fermée, rappelée depuis le tray ou un raccourci) et fournit l'état initial à
 l'interface.
 """
 
+import os
 import re
 import sys
 import threading
@@ -48,7 +49,7 @@ from screenrec import AUDIO_CHOICES as VIDEO_AUDIO, FPS_CHOICES, SIZE_CHOICES, T
 from search import SearchService
 import speech
 from transcriber import LANGUAGES, MODELS
-from storage import DATA_DIR, settings, clipboard_history
+from storage import DATA_DIR, settings, clipboard_history, protect, unprotect
 from taskbar import Overlay
 from terminals import TerminalService
 from whatsapp import WhatsAppPane
@@ -696,7 +697,7 @@ class BoostacheApp:
                 "sidebar_collapsed", "print_screen_capture", "help_capture", "assist_model",
                 "layout", "assistant_announce", "assistant_gmail", "assistant_whatsapp",
                 "assistant_content", "assistant_summary", "assistant_duck", "assistant_duck_level", *SPEAK_SETTINGS,
-                "tts_engine", "tts_voice_edge", "tts_voice_piper", "tts_voice_sapi", "tts_speed", "tts_volume",
+                "tts_engine", "tts_voice_gemini", "tts_voice_edge", "tts_voice_piper", "tts_voice_sapi", "tts_speed", "tts_volume",
                 "last_model", "help_model", "assistant_model", "ollama_num_ctx", "ollama_keep_alive",
                 "ollama_autostart", "digest_height", "rag_model", "rag_tree_width",
                 "mail_list", "mail_list_width", "gmail_auto_summary", "files_model", "files_auto_summary",
@@ -780,7 +781,7 @@ class BoostacheApp:
             settings.set(key, value)
             self._configure_tts()
             threading.Thread(target=speech.warm_up, args=(value,), daemon=True).start()
-        elif key in ("tts_voice_edge", "tts_voice_piper", "tts_voice_sapi"):
+        elif key in ("tts_voice_gemini", "tts_voice_edge", "tts_voice_piper", "tts_voice_sapi"):
             if not isinstance(value, str) or len(value) > 300:
                 return settings.get(key)
             settings.set(key, value)
@@ -940,8 +941,21 @@ class BoostacheApp:
             return None
         return settings.get(key)
 
+    def set_gemini_key(self, key: str) -> dict:
+        """Clé d'API Gemini vérifiée auprès de Google puis enregistrée chiffrée ; « » l'efface."""
+        key = (key or "").strip()
+        if key:
+            error = speech.check_gemini_key(key)
+            if error:
+                return {"ok": False, "error": error}
+        settings.set("gemini_api_key", protect(key))
+        self._configure_tts()
+        return {"ok": True, "set": speech.gemini_ready()}
+
     @staticmethod
     def _configure_tts():
+        speech.set_gemini_key(unprotect(settings.get("gemini_api_key") or "")
+                              or os.environ.get("GEMINI_API_KEY", ""))
         tts.configure(engine=settings.get("tts_engine"),
                       voices={e: settings.get(f"tts_voice_{e}") or "" for e in speech.ENGINES},
                       speed=settings.get("tts_speed"), volume=settings.get("tts_volume"))

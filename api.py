@@ -109,6 +109,10 @@ class Api:
     def tts_voices(self):
         return speech.list_voices()
 
+    def tts_gemini_key(self, key=""):
+        """Enregistre (vérifiée) ou efface la clé d'API Gemini ; la clé ne revient jamais à l'interface."""
+        return self._app.set_gemini_key(str(key or ""))
+
     def tts_preview(self, engine, voice=""):
         """Fait entendre une voix sans la choisir."""
         if engine not in speech.ENGINES:
