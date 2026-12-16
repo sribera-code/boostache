@@ -71,6 +71,19 @@ user32.EmptyClipboard.argtypes                 = []
 user32.SetClipboardData.argtypes               = [wintypes.UINT, wintypes.HANDLE]
 user32.SetClipboardData.restype                = wintypes.HANDLE
 user32.GetClipboardSequenceNumber.restype      = wintypes.DWORD
+user32.GetClipboardOwner.argtypes              = []
+user32.GetClipboardOwner.restype               = wintypes.HWND
+user32.GetWindowThreadProcessId.argtypes       = [wintypes.HWND,
+                                                  ctypes.POINTER(wintypes.DWORD)]
+user32.GetWindowThreadProcessId.restype        = wintypes.DWORD
+
+kernel32.OpenProcess.argtypes                  = [wintypes.DWORD, wintypes.BOOL,
+                                                  wintypes.DWORD]
+kernel32.OpenProcess.restype                   = wintypes.HANDLE
+kernel32.CloseHandle.argtypes                  = [wintypes.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes   = [
+    wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+    ctypes.POINTER(wintypes.DWORD)]
 
 kernel32.GlobalAlloc.argtypes                  = [wintypes.UINT, ctypes.c_size_t]
 kernel32.GlobalAlloc.restype                   = wintypes.HGLOBAL
@@ -121,6 +134,42 @@ def _is_clipboard_private() -> bool:
     return False
 
 
+# Applications dont les copies ne vont jamais dans l'historique, même sans
+# marqueur de confidentialité (KeePassXC : copie par Ctrl+C dans un champ,
+# ou marqueurs Qt non vus par Windows).
+PRIVATE_APPS = {"keepassxc.exe", "keepass.exe", "1password.exe",
+                "bitwarden.exe", "enpass.exe", "dashlane.exe",
+                "roboform.exe", "nordpass.exe", "proton pass.exe"}
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _clipboard_owner_exe() -> str:
+    """Nom de l'exécutable qui a rempli le presse-papiers ('' si inconnu)."""
+    try:
+        hwnd = user32.GetClipboardOwner()
+        if not hwnd:
+            return ""
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False,
+                                 pid.value)
+        if not h:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = wintypes.DWORD(len(buf))
+            if not kernel32.QueryFullProcessImageNameW(
+                    h, 0, buf, ctypes.byref(size)):
+                return ""
+            return buf.value.rsplit("\\", 1)[-1].lower()
+        finally:
+            kernel32.CloseHandle(h)
+    except Exception:
+        return ""
+
+
 def _open_clipboard(hwnd=None, retries: int = 25) -> bool:
     """OpenClipboard échoue si une autre app le tient ouvert : on réessaie."""
     for _ in range(retries):
@@ -139,7 +188,8 @@ def _read_clipboard_text(skip_private: bool = True) -> str | None:
     if not _open_clipboard():
         return None
     try:
-        if skip_private and _is_clipboard_private():
+        if skip_private and (_is_clipboard_private()
+                             or _clipboard_owner_exe() in PRIVATE_APPS):
             return None
         h = user32.GetClipboardData(CF_UNICODETEXT)
         if not h:
